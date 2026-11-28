@@ -1,0 +1,454 @@
+# Call of Duty: Modern Warfare 3 - SP (default.xex + default.xexp, TU24)
+# Title ID 415608CB, Media ID 30775D59, XDK 2.0.20500.0 (D3D9LTCG)
+# Complete verified D3D9, CRT, and game symbol hook map
+
+[offsets]
+kDeviceAllocSize        = 0x5F80   # 0x6000 aligned 128
+kDeviceSnapshotSize     = 0x32A0   # Predication +0x329C / RunPredication +0x32A0
+kGlobalQword            = 0x2B00   # 11008
+kDeviceOffsetThreadId   = 0x2B08   # 11016
+kDeviceOffsetIsTitle    = 0x2B0C   # 11020
+kDeviceOffsetFenceCompl = 0x2B10   # 11024
+kDeviceOffsetFenceTag   = 0x2B1C   # 11036
+kDeviceOffsetCmdTagMask = 0x2B20   # 11040
+kDeviceOffsetScreenExtQ = 0x2B24   # 11044
+kDeviceOffsetGprAlloc   = 0x2B28   # 11048
+kDeviceOffsetSwapFence  = 0x2B34   # 11060
+kDeviceOffsetRunPred    = 0x2B38   # 11064
+kDeviceOffsetFlags      = 0x2B3C   # 11068
+kDeviceOffsetSwapFlags  = 0x2B3D   # 11069
+kDeviceOffsetFlags2     = 0x2B3E   # 11070
+kDeviceOffsetFlags3     = 0x2B3F   # 11071
+kDeviceOffsetFlags4     = 0x2B40   # 11072
+kDeviceOffsetBusy       = 0x2B84   # 11140
+kDeviceOffsetVertexDecl = 0x2F58   # 12120
+kDeviceOffsetPredFlags  = 0x2F60   # 12128
+kDeviceOffsetBlendState = 0x2F78   # 12152
+kDeviceOffsetBlendFlags = 0x2F7C   # 12156
+kDeviceOffsetScissorEn  = 0x2F80   # 12160
+kDeviceOffsetColorWrite = 0x2F84   # 12164
+kDeviceOffsetZEnable    = 0x2F94   # 12180
+kDeviceOffsetStencilEn  = 0x2F98   # 12184
+kDeviceOffsetPointSprEn = 0x2F9C   # 12188
+kDeviceOffsetPointSize  = 0x2FA4   # 12196
+kDeviceOffsetMaxAnisoSh = 0x2FC4   # 12228
+kDeviceOffsetMinMipSh   = 0x2FDE   # 12254
+kDeviceOffsetHiPrecBlnd = 0x2FF8   # 12280
+kDeviceOffsetAutoVtxDcl = 0x3098   # 12440
+kDeviceOffsetStrmDclStr = 0x30E0   # 12512 (InitApiState clears 0x30B0..0x30E0)
+kDeviceOffsetIndexBuf   = 0x318C   # 12684
+kDeviceOffsetRenderTgts = 0x3190   # 12688
+kDeviceOffsetDepthStnc  = 0x31A0   # 12704
+kDeviceOffsetStreamSrc  = 0x31A4   # 12708
+kDeviceOffsetStreamStr  = 0x31E8   # 12776
+kDeviceOffsetTextures   = 0x31F8   # 12792
+kDeviceOffsetViewport   = 0x3260   # 12896
+kDeviceOffsetScissorRct = 0x327C   # 12924
+kDeviceOffsetPixelShdr  = 0x328C   # 12940
+kDeviceOffsetVertexShdr = 0x3290   # 12944
+kDeviceOffsetTileSurfs  = 0x32B0   # 12976
+kDeviceOffsetTileCount  = 0x32C4   # 12996
+kDeviceOffsetTilingExt  = 0x3474   # 13428
+kDeviceOffsetInKickOff  = 0x34A0   # 13472
+kDeviceOffsetVertsEnd   = 0x3594   # 13716
+kDeviceOffsetCmdBuf     = 0x35E0   # 13792
+kDeviceOffsetPresParams = 0x35FC   # 13820
+kDeviceOffsetPresIntvl  = 0x3630   # 13872
+kDeviceOffsetAutoDS     = 0x3AFC   # 15100
+kDeviceOffsetAutoFront  = 0x3B00   # 15104
+kDeviceOffsetAutoBack   = 0x3B04   # 15108
+kDeviceOffsetGammaRamp  = 0x3BB0   # 15280
+kDeviceOffsetSwapCount  = 0x41C8   # 16840
+kDeviceOffsetPresFence  = 0x425C   # 16988
+kDeviceOffsetSideBuf    = 0x4270   # 17008
+kDeviceOffsetBehavFlags = 0x5EC8   # 24264
+
+[globals]
+kVdGlobalDeviceImportSlot      = 0x820009A0  # procType==2 slot 0x8200099C
+kVdGlobalDeviceImportSlotType2 = 0x8200099C
+kGlobalQwordVa                 = 0x8252EE98
+GuestGetCurrentThreadId        = 0x82462B30
+kDeviceCapsVa                  = 0x820689D0  # 0x130 bytes
+kRenderStatesTableVa           = 0x8252E818  # 101 * 12 bytes (pGet, pSet, default)
+kSamplerStatesTableVa          = 0x8252ECD8  # 20 * 12 bytes (pGet, pSet, default)
+
+[arg_audit]
+# XDK 2.0.20500.0 D3D9LTCG drops unused pDevice on several creation/query calls:
+# 1. D3DDevice_CreateTexture:           (W=r3, H=r4, D=r5, Lvls=r6, Usage=r7, Fmt=r8, Pool=r9_unused, Type=r10) -> r3=D3DTexture*
+# 2. D3DDevice_CreateSurface:           (W=r3, H=r4, Fmt=r5, MS=r6, Flags=r7) -> r3=D3DSurface*
+# 3. D3DDevice_CreateVertexShader:      (pFunction=r3) -> r3=D3DVertexShader*
+# 4. D3DDevice_CreatePixelShader:       (pFunction=r3) -> r3=D3DPixelShader*
+# 5. D3DDevice_CreateVertexDeclaration: (pVertexElements=r3) -> r3=D3DVertexDeclaration*
+# 6. D3DDevice_IsFencePending:          (fence=r3)
+# 7. D3DDevice_GetDeviceCaps:           (ignored=r3, Adapter=r4[==1], pCaps=r5)
+# 8. D3DDevice_SetGammaRamp / PWLGamma: SetGammaRamp(dev=r3, Flags=r4, pRamp=r5); SetPWLGamma(dev=r3, pRamp=r4)
+# 9. D3DDevice_DrawIndexedVerticesUP:   9th arg VertexStreamZeroStride on caller stack +0x54(r1); Resolve ClearStencil +0xDC(r1), pParameters +0xE4(r1)
+
+[core]
+Direct3D_CreateDevice                    0x82090510  # alloc 0x6000 align128 (0x5F80 zeroed), BehaviorFlags +0x5EC8
+D3D_XenonGpu_Initialize                  0x820A7210  # VdInitializeEngines / VdSetGraphicsInterruptCallback
+D3D_InitializeApiState                   0x820A5E80  # RS table 101, SS table 20, AutoVertexDecl +0x3098
+D3D_InitializePresentationParameters     0x820A6160  # front/back buffers +0x3B00/+0x3B04, AutoDS +0x3AFC, PresentInterval +0x3630
+D3D_CDevice_Uninitialize                 0x820A6410  # VdShutdownEngines
+D3DDevice_AcquireThreadOwnership         0x82090688  # checks/sets CreationThreadId +0x2B08
+D3DDevice_ReleaseThreadOwnership         0x820906C8  # eieio; clears CreationThreadId +0x2B08
+D3DDevice_Swap                           0x820A16E8  # SwapCount +0x41C8, PresentFenceTag +0x425C, VdSwap
+D3D_SynchronizeToPresentationInterval    0x820A0EE8  # mftb, PresentInterval +0x41B8..+0x4260
+D3DDevice_SetRingBufferParameters        0x820AD488  # ring buffer init wrapper
+D3D_CDevice_KickOff                      0x8209C898  # ring kickoff
+D3D_CDevice_KickOffSegment               0x8209C400  # segment kickoff (Flags2 +0x2B3D, SideBuffer +0x3B64)
+D3D_CDevice_BeginRingBig                 0x8209B2E0  # ring wrap check
+D3D_RingBufferDeviceAllocate             0x8209C770  # memcpy ring segment +0x3540
+D3D_CDevice_AllocateInlineData           0x8209C588  # inline buffer alloc +0x34A0 / +0x3540
+D3D_CDevice_BlockOnFence                 0x8209CD20  # FenceTag +0x2B1C, Busy +0x2B84
+D3D_CBlocker_Check                       0x820906D8  # 0x4600 NOP/wait packet
+D3DDevice_IsFencePending                 0x8209CDD8  # AUDIT: takes fence ONLY in r3 (no pDevice)
+D3DDevice_BlockUntilIdle                 0x8209CDA0  # FenceTag +0x2B1C -> KickOff
+D3DDevice_GetDeviceCaps                  0x8209D260  # AUDIT: (r3=ignored, r4=Adapter==1, r5=pCaps); 0x130 B
+D3DDevice_GetDisplayMode                 0x820A1EA0  # SwapCount +0x41C8/+0x41D0
+D3DDevice_InsertCallback                 0x8209CA90  # 0x5C8/0x578 packet
+D3DDevice_BeginCommandBuffer             0x82090C28  # command buffer flags +0x6C
+D3DDevice_EndCommandBuffer               0x82091220  # command buffer ptr +0x35E0
+D3DDevice_RunCommandBuffer               0x82091640  # replay cmd buffer
+D3DDevice_SetGammaRamp                   0x82095CC8  # AUDIT: (r3=dev, r4=Flags, r5=pRamp); GammaRamp +0x3BB0
+D3DDevice_SetPWLGamma                    0x82095D98  # AUDIT: (r3=dev, r4=pRamp)
+IDirect3DQuery9::Issue                   0x8209D718  # query issue
+IDirect3DQuery9::GetData                 0x8209D9C8  # query getdata
+D3DDevice_DrawVertices                   0x8209AA50  # (dev, prim, startV, count)
+D3DDevice_DrawIndexedVertices            0x8209AE68  # (dev, prim, baseV, startI, count)
+D3DDevice_DrawVerticesUP                 0x8209A428  # (dev, prim, vCount, pVtx, stride)
+D3DDevice_DrawIndexedVerticesUP          0x8209A9B0  # AUDIT: 9th arg VertexStreamZeroStride on caller stack 0x54(r1)
+D3DDevice_BeginVertices                  0x82099F68  # (dev, prim, vCount, vStride, ppVtx)
+D3DDevice_Clear                          0x820A0CE8  # (dev, count, pRects, flags, color, z, stencil)
+D3DDevice_ClearF                         0x820A0DA8  # (dev, flags, pRect, pColor, Z=f1, Stencil=r8)
+D3DDevice_Resolve                        0x820A3720  # AUDIT: ClearStencil at 0xDC(r1), pParameters at 0xE4(r1)
+D3D_Resolve                              0x820A2648  # Resolve inner
+D3DDevice_BeginExport                    0x82099BB0  # memexport begin
+D3DDevice_EndExport                      0x82099D00  # memexport end
+D3DDevice_CreateTexture                  0x82097920  # AUDIT: NO pDevice! (W=r3, H=r4, D=r5, Lvls=r6, Usage=r7, Fmt=r8, Pool=r9_unused, Type=r10)->r3
+D3DDevice_CreateSurface                  0x82097A40  # AUDIT: NO pDevice! (W=r3, H=r4, Fmt=r5, MS=r6, Flags=r7)->r3
+SetTextureHeader                         0x820972C8  # XGSetTextureHeaderEx
+D3DResource_Destroy                      0x82098EE8  # resource dtor switch
+D3DResource_AddRef                       0x82099548  # atomic addref
+D3DResource_Release                      0x820995C0  # atomic release
+D3DResource_GetType                      0x82099640  # type query
+LockResource                             0x820991E0  # lock fence wait + cache
+D3D_UnlockResource                       0x820996D0  # unlock fence/cache sync
+D3D_LockSurface                          0x82096D50  # surface lock layout
+D3D_Lock2DSurface                        0x82097910  # b D3D_Lock2DSurface_impl
+D3D_Lock3DSurface                        0x82097918  # b D3D_Lock3DSurface_impl
+D3DSurface_LockRect                      0x82097278  # calls D3D_LockSurface_wrapper (0x820971D0/0x820A71D0)
+D3DSurface_GetDesc                       0x82097BA8  # calls Get2DSurfaceDesc
+D3DVolume_GetDesc                        0x82097C40  # calls Get3DSurfaceDesc
+Get2DSurfaceDesc                         0x820964F0  # 2D desc helper
+Get3DSurfaceDesc                         0x82096588  # 3D desc helper
+LevelLayout                              0x82096628  # XGGetTextureLayout
+SubresourceLayout                        0x82096780  # XGGetMipTail/subresource layout
+D3DBaseTexture_GetLevelCount             0x82097830  # level count
+D3DTexture_GetSurfaceLevel               0x82097840  # surface level wrap
+BlockSizeOfGpuFormat                     0x82095F30  # gpu format bpb
+GetMaxMipLevels                          0x82095FC8  # max mip levels
+AlignTextureDimensions                   0x82096050  # align pitch/height
+GetMipTailLevelOffsetCoords              0x82096170  # miptail coords
+D3DDevice_SetIndices                     0x820955C8  # IndexBuffer +0x318C
+D3DDevice_SetStreamSource                0x82095420  # StreamSources +0x31A4
+D3DDevice_GetStreamSource                0x82095540  # StreamSources +0x31A4
+D3DDevice_SetRenderTarget                0x82095660  # RenderTargets +0x3190 (thunk 0x82095658 / 0x820A5658)
+D3DDevice_SetDepthStencilSurface         0x820959F0  # DepthStencil +0x31A0
+D3DDevice_SetTexture                     0x82097C88  # Textures +0x31F8
+D3DDevice_SetViewport                    0x820953A0  # Viewport +0x3260
+D3D_SetViewport                          0x82092D38  # inner viewport packet
+D3DDevice_SetScissorRect                 0x820952A8  # ScissorRect +0x327C
+D3D_SetSurfaceClip                       0x82092A48  # surface clip packet
+D3D_SetSurfaceInfo                       0x820929B8  # surface info packet
+D3DDevice_SetVertexDeclaration           0x82098C00  # VertexDeclaration +0x2F58
+D3DDevice_GetVertexDeclaration           0x82098C18  # VertexDeclaration +0x2F58
+D3DDevice_CreateVertexDeclaration        0x82098D40  # AUDIT: NO pDevice! (pVertElems=r3)->r3 (impl 0x82098C50/0x820A8CD0)
+D3DDevice_CreateVertexShader             0x82098908  # AUDIT: NO pDevice! (pFunction=r3)->r3
+XGRegisterVertexShader                   0x82098810  # in-place header setup
+D3DDevice_SetVertexShader                0x820989F8  # VertexShader +0x3290
+D3DDevice_GetVertexShader                0x82098BC8  # VertexShader +0x3290
+D3DDevice_CreatePixelShader              0x82098528  # AUDIT: NO pDevice! (pFunction=r3)->r3
+XGRegisterPixelShader                    0x820984F0  # in-place header setup
+D3DDevice_SetPixelShader                 0x82098618  # PixelShader +0x328C
+D3DDevice_GetPixelShader                 0x820987D8  # PixelShader +0x328C
+D3DVertexShader_Bind                     0x820A5CF8  # shader bind
+D3DDevice_SetVertexShaderConstantF       0x82098320  # VSConstF +0x780
+D3DDevice_SetPixelShaderConstantF        0x820983F8  # PSConstF +0x1780
+D3DDevice_GetVertexShaderConstantF       0x820984D0  # VSConstF +0x780
+D3DDevice_SetPixelShaderConstantI        0x82097E18  # const packet 0x2D00
+D3DDevice_SetVertexFetchConstant         0x82095E68  # vertex fetch dirty
+D3DDevice_SetShaderGPRAllocation         0x82098DC0  # GprAllocation +0x2B28
+D3D_CleanupGprAllocationSetup            0x82098EA8  # array dtor/cleanup loop
+D3DDevice_SetScreenExtentQueryMode       0x8209DE18  # ScreenExtentQueryMode +0x2B24
+D3DDevice_UnsetAll                       0x82090770  # clears RT/DS/VS/PS/IB/VB/Tex
+D3D_ResetAllState                        0x820A5368  # resets RS/SS/state
+
+[render_states_table_0x8252E818]
+RS[  0] D3DDevice_SetRenderState_Stub_0                set=0x824BACA8 get=0x8247C4B8 def=0x0
+RS[  1] D3DDevice_SetRenderState_Stub_1                set=0x824BACA8 get=0x8247C4B8 def=0x3
+RS[  2] D3DDevice_SetRenderState_Stub_2                set=0x824BACA8 get=0x8247C4B8 def=0x1
+RS[  3] D3DDevice_SetRenderState_Stub_3                set=0x824BACA8 get=0x8247C4B8 def=0x0
+RS[  4] D3DDevice_SetRenderState_Stub_4                set=0x824BACA8 get=0x8247C4B8 def=0x0
+RS[  5] D3DDevice_SetRenderState_Stub_5                set=0x824BACA8 get=0x8247C4B8 def=0x0
+RS[  6] D3DDevice_SetRenderState_Stub_6                set=0x824BACA8 get=0x8247C4B8 def=0x3F800000
+RS[  7] D3DDevice_SetRenderState_Stub_7                set=0x824BACA8 get=0x8247C4B8 def=0x0
+RS[  8] D3DDevice_SetRenderState_Stub_8                set=0x824BACA8 get=0x8247C4B8 def=0x0
+RS[  9] D3DDevice_SetRenderState_Stub_9                set=0x824BACA8 get=0x8247C4B8 def=0x0
+RS[ 10] D3DDevice_SetRenderState_ZEnable               set=0x820936D0 get=0x82093708 def=0x1
+RS[ 11] D3DDevice_SetRenderState_ZFunc                 set=0x82093740 get=0x82093768 def=0x3
+RS[ 12] D3DDevice_SetRenderState_ZWriteEnable          set=0x82093710 get=0x82093730 def=0x1
+RS[ 13] D3DDevice_SetRenderState_FillMode              set=0x82092FC8 get=0x82092FE8 def=0x0
+RS[ 14] D3DDevice_SetRenderState_CullMode              set=0x82092F98 get=0x82092FB8 def=0x6
+RS[ 15] D3DDevice_SetRenderState_AlphaBlendEnable      set=0x82093030 get=0x820930B0 def=0x0
+RS[ 16] D3DDevice_SetRenderState_SeparateAlphaBlendEnable set=0x820933C0 get=0x82093448 def=0x0
+RS[ 17] D3DDevice_SetRenderState_BlendFactor           set=0x820934E8 get=0x82093580 def=0xFFFFFFFF
+RS[ 18] D3DDevice_SetRenderState_SrcBlend              set=0x82093150 get=0x820931D0 def=0x1
+RS[ 19] D3DDevice_SetRenderState_DestBlend             set=0x820931E0 get=0x82093260 def=0x0
+RS[ 20] D3DDevice_SetRenderState_BlendOp               set=0x820930C0 get=0x82093140 def=0x0
+RS[ 21] D3DDevice_SetRenderState_SrcBlendAlpha         set=0x820932E0 get=0x82093340 def=0x1
+RS[ 22] D3DDevice_SetRenderState_DestBlendAlpha        set=0x82093350 get=0x820933B0 def=0x0
+RS[ 23] D3DDevice_SetRenderState_BlendOpAlpha          set=0x82093270 get=0x820932D0 def=0x0
+RS[ 24] D3DDevice_SetRenderState_AlphaTestEnable       set=0x82092FF8 get=0x82093020 def=0x0
+RS[ 25] D3DDevice_SetRenderState_AlphaRef              set=0x82093458 get=0x82093490 def=0x0
+RS[ 26] D3DDevice_SetRenderState_AlphaFunc             set=0x820934B8 get=0x820934D8 def=0x7
+RS[ 27] D3DDevice_SetRenderState_StencilEnable         set=0x82093778 get=0x820937B0 def=0x0
+RS[ 28] D3DDevice_SetRenderState_TwoSidedStencilMode   set=0x820937B8 get=0x820937E0 def=0x0
+RS[ 29] D3DDevice_SetRenderState_StencilFail           set=0x82093820 get=0x82093848 def=0x0
+RS[ 30] D3DDevice_SetRenderState_StencilZFail          set=0x82093858 get=0x82093880 def=0x0
+RS[ 31] D3DDevice_SetRenderState_StencilPass           set=0x82093890 get=0x820938B0 def=0x0
+RS[ 32] D3DDevice_SetRenderState_StencilFunc           set=0x820937F0 get=0x82093810 def=0x7
+RS[ 33] D3DDevice_SetRenderState_StencilRef            set=0x82093990 get=0x820939A8 def=0x0
+RS[ 34] D3DDevice_SetRenderState_StencilMask           set=0x820939B0 get=0x820939C8 def=0xFFFFFFFF
+RS[ 35] D3DDevice_SetRenderState_StencilWriteMask      set=0x820939D0 get=0x820939E8 def=0xFFFFFFFF
+RS[ 36] D3DDevice_SetRenderState_CCWStencilFail        set=0x820938F0 get=0x82093918 def=0x0
+RS[ 37] D3DDevice_SetRenderState_CCWStencilZFail       set=0x82093928 get=0x82093950 def=0x0
+RS[ 38] D3DDevice_SetRenderState_CCWStencilPass        set=0x82093960 get=0x82093980 def=0x0
+RS[ 39] D3DDevice_SetRenderState_CCWStencilFunc        set=0x820938C0 get=0x820938E0 def=0x7
+RS[ 40] D3DDevice_SetRenderState_CCWStencilRef         set=0x820939F0 get=0x82093A08 def=0x0
+RS[ 41] D3DDevice_SetRenderState_CCWStencilMask        set=0x82093A10 get=0x82093A28 def=0xFFFFFFFF
+RS[ 42] D3DDevice_SetRenderState_CCWStencilWriteMask   set=0x82093A30 get=0x82093A48 def=0xFFFFFFFF
+RS[ 43] D3DDevice_SetRenderState_ClipPlaneEnable       set=0x82093A50 get=0x82093A98 def=0x0
+RS[ 44] D3DDevice_SetRenderState_PointSize             set=0x82093D98 get=0x82093DE8 def=0x3F800000
+RS[ 45] D3DDevice_SetRenderState_PointSizeMin          set=0x82093DF8 get=0x82093E40 def=0x3F800000
+RS[ 46] D3DDevice_SetRenderState_PointSpriteEnable     set=0x82093D88 get=0x82093D90 def=0x0
+RS[ 47] D3DDevice_SetRenderState_PointSizeMax          set=0x82093E50 get=0x82093E98 def=0x42800000
+RS[ 48] D3DDevice_SetRenderState_MultiSampleAntiAlias  set=0x82093C38 get=0x82093C58 def=0x1
+RS[ 49] D3DDevice_SetRenderState_MultiSampleMask       set=0x82093C68 get=0x82093C80 def=0xFFFFFFFF
+RS[ 50] D3DDevice_SetRenderState_ScissorTestEnable     set=0x82093AA8 get=0x82093AB8 def=0x0
+RS[ 51] D3DDevice_SetRenderState_SlopeScaleDepthBias   set=0x82093AC0 get=0x82093B68 def=0x0
+RS[ 52] D3DDevice_SetRenderState_DepthBias             set=0x82093B88 get=0x82093C28 def=0x0
+RS[ 53] D3DDevice_SetRenderState_ColorWriteEnable      set=0x82093C88 get=0x82093CC0 def=0xF
+RS[ 54] D3DDevice_SetRenderState_ColorWriteEnable1     set=0x82093CC8 get=0x82093D00 def=0xF
+RS[ 55] D3DDevice_SetRenderState_ColorWriteEnable2     set=0x82093D08 get=0x82093D40 def=0xF
+RS[ 56] D3DDevice_SetRenderState_ColorWriteEnable3     set=0x82093D48 get=0x82093D80 def=0xF
+RS[ 57] D3DDevice_SetRenderState_TessellationMode      set=0x82094528 get=0x82094550 def=0x1
+RS[ 58] D3DDevice_SetRenderState_MinTessellationLevel  set=0x820944B8 get=0x820944E0 def=0x3F800000
+RS[ 59] D3DDevice_SetRenderState_MaxTessellationLevel  set=0x820944F0 get=0x82094518 def=0x3F800000
+RS[ 60] D3DDevice_SetRenderState_Wrap0                 set=0x82093EA8 get=0x82094108 def=0x0
+RS[ 61] D3DDevice_SetRenderState_Wrap1                 set=0x82093EC8 get=0x82094118 def=0x0
+RS[ 62] D3DDevice_SetRenderState_Wrap2                 set=0x82093EF0 get=0x82094128 def=0x0
+RS[ 63] D3DDevice_SetRenderState_Wrap3                 set=0x82093F18 get=0x82094138 def=0x0
+RS[ 64] D3DDevice_SetRenderState_Wrap4                 set=0x82093F40 get=0x82094148 def=0x0
+RS[ 65] D3DDevice_SetRenderState_Wrap5                 set=0x82093F68 get=0x82094158 def=0x0
+RS[ 66] D3DDevice_SetRenderState_Wrap6                 set=0x82093F90 get=0x82094168 def=0x0
+RS[ 67] D3DDevice_SetRenderState_Wrap7                 set=0x82093FB8 get=0x82094178 def=0x0
+RS[ 68] D3DDevice_SetRenderState_Wrap8                 set=0x82093FD8 get=0x82094188 def=0x0
+RS[ 69] D3DDevice_SetRenderState_Wrap9                 set=0x82093FF8 get=0x82094198 def=0x0
+RS[ 70] D3DDevice_SetRenderState_Wrap10                set=0x82094020 get=0x820941A8 def=0x0
+RS[ 71] D3DDevice_SetRenderState_Wrap11                set=0x82094048 get=0x820941B8 def=0x0
+RS[ 72] D3DDevice_SetRenderState_Wrap12                set=0x82094070 get=0x820941C8 def=0x0
+RS[ 73] D3DDevice_SetRenderState_Wrap13                set=0x82094098 get=0x820941D8 def=0x0
+RS[ 74] D3DDevice_SetRenderState_Wrap14                set=0x820940C0 get=0x820941E8 def=0x0
+RS[ 75] D3DDevice_SetRenderState_Wrap15                set=0x820940E8 get=0x820941F8 def=0x0
+RS[ 76] D3DDevice_SetRenderState_ViewportEnable        set=0x82094208 get=0x82094248 def=0x1
+RS[ 77] D3DDevice_SetRenderState_HighPrecisionBlendEnable set=0x82094258 get=0x820942E8 def=0x0
+RS[ 78] D3DDevice_SetRenderState_HighPrecisionBlendEnable1 set=0x820942F0 get=0x82094380 def=0x0
+RS[ 79] D3DDevice_SetRenderState_HighPrecisionBlendEnable2 set=0x82094388 get=0x82094418 def=0x0
+RS[ 80] D3DDevice_SetRenderState_HighPrecisionBlendEnable3 set=0x82094420 get=0x820944B0 def=0x0
+RS[ 81] D3DDevice_SetRenderState_HalfPixelOffset       set=0x82094560 get=0x82094588 def=0x0
+RS[ 82] D3DDevice_SetRenderState_PrimitiveResetEnable  set=0x82094598 get=0x820945B8 def=0x0
+RS[ 83] D3DDevice_SetRenderState_PrimitiveResetIndex   set=0x820945C8 get=0x820945E8 def=0xFFFF
+RS[ 84] D3DDevice_SetRenderState_AlphaToMaskEnable     set=0x820945F0 get=0x82094610 def=0x0
+RS[ 85] D3DDevice_SetRenderState_AlphaToMaskOffsets    set=0x82094620 get=0x82094640 def=0x87
+RS[ 86] D3DDevice_SetRenderState_GuardBand_X           set=0x82094648 get=0x82094670 def=0x40000000
+RS[ 87] D3DDevice_SetRenderState_GuardBand_Y           set=0x82094678 get=0x820946A0 def=0x40000000
+RS[ 88] D3DDevice_SetRenderState_DiscardBand_X         set=0x820946A8 get=0x820946C8 def=0x3F800000
+RS[ 89] D3DDevice_SetRenderState_DiscardBand_Y         set=0x820946D0 get=0x820946F8 def=0x3F800000
+RS[ 90] D3DDevice_SetRenderState_HiStencilEnable       set=0x82094798 get=0x820947B8 def=0x0
+RS[ 91] D3DDevice_SetRenderState_HiStencilWriteEnable  set=0x820947C8 get=0x820947E8 def=0x0
+RS[ 92] D3DDevice_SetRenderState_HiStencilFunc         set=0x820947F8 get=0x82094818 def=0x0
+RS[ 93] D3DDevice_SetRenderState_HiStencilRef          set=0x82094828 get=0x82094840 def=0x0
+RS[ 94] D3DDevice_SetRenderState_PresentInterval       set=0x82094848 get=0x82094850 def=0x0
+RS[ 95] D3DDevice_SetRenderState_PresentImmediateThreshold set=0x82094858 get=0x82094868 def=0x0
+RS[ 96] D3DDevice_SetRenderState_HiZEnable             set=0x82094700 get=0x82094720 def=0x2
+RS[ 97] D3DDevice_SetRenderState_HiZWriteEnable        set=0x82094730 get=0x82094788 def=0x2
+RS[ 98] D3DDevice_SetRenderState_LastPixel             set=0x820935F0 get=0x82093618 def=0x1
+RS[ 99] D3DDevice_SetRenderState_LineWidth             set=0x82093628 get=0x82093668 def=0x3F800000
+RS[100] D3DDevice_SetRenderState_Buffer2Frames         set=0x820936A0 get=0x820936C0 def=0x1
+
+[render_states_table_get_0x8252E818]
+RS[  0] D3DDevice_GetRenderState_Stub_0                get=0x8247C4B8
+RS[  1] D3DDevice_GetRenderState_Stub_1                get=0x8247C4B8
+RS[  2] D3DDevice_GetRenderState_Stub_2                get=0x8247C4B8
+RS[  3] D3DDevice_GetRenderState_Stub_3                get=0x8247C4B8
+RS[  4] D3DDevice_GetRenderState_Stub_4                get=0x8247C4B8
+RS[  5] D3DDevice_GetRenderState_Stub_5                get=0x8247C4B8
+RS[  6] D3DDevice_GetRenderState_Stub_6                get=0x8247C4B8
+RS[  7] D3DDevice_GetRenderState_Stub_7                get=0x8247C4B8
+RS[  8] D3DDevice_GetRenderState_Stub_8                get=0x8247C4B8
+RS[  9] D3DDevice_GetRenderState_Stub_9                get=0x8247C4B8
+RS[ 10] D3DDevice_GetRenderState_ZEnable               get=0x82093708
+RS[ 11] D3DDevice_GetRenderState_ZFunc                 get=0x82093768
+RS[ 12] D3DDevice_GetRenderState_ZWriteEnable          get=0x82093730
+RS[ 13] D3DDevice_GetRenderState_FillMode              get=0x82092FE8
+RS[ 14] D3DDevice_GetRenderState_CullMode              get=0x82092FB8
+RS[ 15] D3DDevice_GetRenderState_AlphaBlendEnable      get=0x820930B0
+RS[ 16] D3DDevice_GetRenderState_SeparateAlphaBlendEnable get=0x82093448
+RS[ 17] D3DDevice_GetRenderState_BlendFactor           get=0x82093580
+RS[ 18] D3DDevice_GetRenderState_SrcBlend              get=0x820931D0
+RS[ 19] D3DDevice_GetRenderState_DestBlend             get=0x82093260
+RS[ 20] D3DDevice_GetRenderState_BlendOp               get=0x82093140
+RS[ 21] D3DDevice_GetRenderState_SrcBlendAlpha         get=0x82093340
+RS[ 22] D3DDevice_GetRenderState_DestBlendAlpha        get=0x820933B0
+RS[ 23] D3DDevice_GetRenderState_BlendOpAlpha          get=0x820932D0
+RS[ 24] D3DDevice_GetRenderState_AlphaTestEnable       get=0x82093020
+RS[ 25] D3DDevice_GetRenderState_AlphaRef              get=0x82093490
+RS[ 26] D3DDevice_GetRenderState_AlphaFunc             get=0x820934D8
+RS[ 27] D3DDevice_GetRenderState_StencilEnable         get=0x820937B0
+RS[ 28] D3DDevice_GetRenderState_TwoSidedStencilMode   get=0x820937E0
+RS[ 29] D3DDevice_GetRenderState_StencilFail           get=0x82093848
+RS[ 30] D3DDevice_GetRenderState_StencilZFail          get=0x82093880
+RS[ 31] D3DDevice_GetRenderState_StencilPass           get=0x820938B0
+RS[ 32] D3DDevice_GetRenderState_StencilFunc           get=0x82093810
+RS[ 33] D3DDevice_GetRenderState_StencilRef            get=0x820939A8
+RS[ 34] D3DDevice_GetRenderState_StencilMask           get=0x820939C8
+RS[ 35] D3DDevice_GetRenderState_StencilWriteMask      get=0x820939E8
+RS[ 36] D3DDevice_GetRenderState_CCWStencilFail        get=0x82093918
+RS[ 37] D3DDevice_GetRenderState_CCWStencilZFail       get=0x82093950
+RS[ 38] D3DDevice_GetRenderState_CCWStencilPass        get=0x82093980
+RS[ 39] D3DDevice_GetRenderState_CCWStencilFunc        get=0x820938E0
+RS[ 40] D3DDevice_GetRenderState_CCWStencilRef         get=0x82093A08
+RS[ 41] D3DDevice_GetRenderState_CCWStencilMask        get=0x82093A28
+RS[ 42] D3DDevice_GetRenderState_CCWStencilWriteMask   get=0x82093A48
+RS[ 43] D3DDevice_GetRenderState_ClipPlaneEnable       get=0x82093A98
+RS[ 44] D3DDevice_GetRenderState_PointSize             get=0x82093DE8
+RS[ 45] D3DDevice_GetRenderState_PointSizeMin          get=0x82093E40
+RS[ 46] D3DDevice_GetRenderState_PointSpriteEnable     get=0x82093D90
+RS[ 47] D3DDevice_GetRenderState_PointSizeMax          get=0x82093E98
+RS[ 48] D3DDevice_GetRenderState_MultiSampleAntiAlias  get=0x82093C58
+RS[ 49] D3DDevice_GetRenderState_MultiSampleMask       get=0x82093C80
+RS[ 50] D3DDevice_GetRenderState_ScissorTestEnable     get=0x82093AB8
+RS[ 51] D3DDevice_GetRenderState_SlopeScaleDepthBias   get=0x82093B68
+RS[ 52] D3DDevice_GetRenderState_DepthBias             get=0x82093C28
+RS[ 53] D3DDevice_GetRenderState_ColorWriteEnable      get=0x82093CC0
+RS[ 54] D3DDevice_GetRenderState_ColorWriteEnable1     get=0x82093D00
+RS[ 55] D3DDevice_GetRenderState_ColorWriteEnable2     get=0x82093D40
+RS[ 56] D3DDevice_GetRenderState_ColorWriteEnable3     get=0x82093D80
+RS[ 57] D3DDevice_GetRenderState_TessellationMode      get=0x82094550
+RS[ 58] D3DDevice_GetRenderState_MinTessellationLevel  get=0x820944E0
+RS[ 59] D3DDevice_GetRenderState_MaxTessellationLevel  get=0x82094518
+RS[ 60] D3DDevice_GetRenderState_Wrap0                 get=0x82094108
+RS[ 61] D3DDevice_GetRenderState_Wrap1                 get=0x82094118
+RS[ 62] D3DDevice_GetRenderState_Wrap2                 get=0x82094128
+RS[ 63] D3DDevice_GetRenderState_Wrap3                 get=0x82094138
+RS[ 64] D3DDevice_GetRenderState_Wrap4                 get=0x82094148
+RS[ 65] D3DDevice_GetRenderState_Wrap5                 get=0x82094158
+RS[ 66] D3DDevice_GetRenderState_Wrap6                 get=0x82094168
+RS[ 67] D3DDevice_GetRenderState_Wrap7                 get=0x82094178
+RS[ 68] D3DDevice_GetRenderState_Wrap8                 get=0x82094188
+RS[ 69] D3DDevice_GetRenderState_Wrap9                 get=0x82094198
+RS[ 70] D3DDevice_GetRenderState_Wrap10                get=0x820941A8
+RS[ 71] D3DDevice_GetRenderState_Wrap11                get=0x820941B8
+RS[ 72] D3DDevice_GetRenderState_Wrap12                get=0x820941C8
+RS[ 73] D3DDevice_GetRenderState_Wrap13                get=0x820941D8
+RS[ 74] D3DDevice_GetRenderState_Wrap14                get=0x820941E8
+RS[ 75] D3DDevice_GetRenderState_Wrap15                get=0x820941F8
+RS[ 76] D3DDevice_GetRenderState_ViewportEnable        get=0x82094248
+RS[ 77] D3DDevice_GetRenderState_HighPrecisionBlendEnable get=0x820942E8
+RS[ 78] D3DDevice_GetRenderState_HighPrecisionBlendEnable1 get=0x82094380
+RS[ 79] D3DDevice_GetRenderState_HighPrecisionBlendEnable2 get=0x82094418
+RS[ 80] D3DDevice_GetRenderState_HighPrecisionBlendEnable3 get=0x820944B0
+RS[ 81] D3DDevice_GetRenderState_HalfPixelOffset       get=0x82094588
+RS[ 82] D3DDevice_GetRenderState_PrimitiveResetEnable  get=0x820945B8
+RS[ 83] D3DDevice_GetRenderState_PrimitiveResetIndex   get=0x820945E8
+RS[ 84] D3DDevice_GetRenderState_AlphaToMaskEnable     get=0x82094610
+RS[ 85] D3DDevice_GetRenderState_AlphaToMaskOffsets    get=0x82094640
+RS[ 86] D3DDevice_GetRenderState_GuardBand_X           get=0x82094670
+RS[ 87] D3DDevice_GetRenderState_GuardBand_Y           get=0x820946A0
+RS[ 88] D3DDevice_GetRenderState_DiscardBand_X         get=0x820946C8
+RS[ 89] D3DDevice_GetRenderState_DiscardBand_Y         get=0x820946F8
+RS[ 90] D3DDevice_GetRenderState_HiStencilEnable       get=0x820947B8
+RS[ 91] D3DDevice_GetRenderState_HiStencilWriteEnable  get=0x820947E8
+RS[ 92] D3DDevice_GetRenderState_HiStencilFunc         get=0x82094818
+RS[ 93] D3DDevice_GetRenderState_HiStencilRef          get=0x82094840
+RS[ 94] D3DDevice_GetRenderState_PresentInterval       get=0x82094850
+RS[ 95] D3DDevice_GetRenderState_PresentImmediateThreshold get=0x82094868
+RS[ 96] D3DDevice_GetRenderState_HiZEnable             get=0x82094720
+RS[ 97] D3DDevice_GetRenderState_HiZWriteEnable        get=0x82094788
+RS[ 98] D3DDevice_GetRenderState_LastPixel             get=0x82093618
+RS[ 99] D3DDevice_GetRenderState_LineWidth             get=0x82093668
+RS[100] D3DDevice_GetRenderState_Buffer2Frames         get=0x820936C0
+
+[sampler_states_table_0x8252ECD8]
+SS[  0] D3DDevice_SetSamplerState_AddressU             set=0x82094FF8 get=0x82095030 def=0x0
+SS[  1] D3DDevice_SetSamplerState_AddressV             set=0x82095048 get=0x82095080 def=0x0
+SS[  2] D3DDevice_SetSamplerState_AddressW             set=0x82095098 get=0x820950D0 def=0x0
+SS[  3] D3DDevice_SetSamplerState_BorderColor          set=0x82094F88 get=0x82094FD0 def=0x0
+SS[  4] D3DDevice_SetSamplerState_MagFilter            set=0x82094A20 get=0x82094AE8 def=0x0
+SS[  5] D3DDevice_SetSamplerState_MinFilter            set=0x82094878 get=0x82094940 def=0x0
+SS[  6] D3DDevice_SetSamplerState_MipFilter            set=0x82094BC0 get=0x82094C00 def=0x2
+SS[  7] D3DDevice_SetSamplerState_MipMapLodBias        set=0x82094DE0 get=0x82094E40 def=0x0
+SS[  8] D3DDevice_SetSamplerState_MaxMipLevel          set=0x82094E88 get=0x82094EF8 def=0x0
+SS[  9] D3DDevice_SetSamplerState_MaxAnisotropy        set=0x82094CC0 get=0x82094D28 def=0x1
+SS[ 10] D3DDevice_SetSamplerState_MagFilterZ           set=0x82094B20 get=0x82094BB0 def=0x0
+SS[ 11] D3DDevice_SetSamplerState_MinFilterZ           set=0x82094978 get=0x82094A10 def=0x0
+SS[ 12] D3DDevice_SetSamplerState_SeparateZFilterEnable set=0x82094C18 get=0x82094CB0 def=0x0
+SS[ 13] D3DDevice_SetSamplerState_MinMipLevel          set=0x82094F08 get=0x82094F78 def=0xD
+SS[ 14] D3DDevice_SetSamplerState_TrilinearThreshold   set=0x820950E8 get=0x82095128 def=0x0
+SS[ 15] D3DDevice_SetSamplerState_AnisotropyBias       set=0x82094D38 get=0x82094D98 def=0x0
+SS[ 16] D3DDevice_SetSamplerState_HGradientExpBias     set=0x82095140 get=0x82095180 def=0x0
+SS[ 17] D3DDevice_SetSamplerState_VGradientExpBias     set=0x82095198 get=0x820951D8 def=0x0
+SS[ 18] D3DDevice_SetSamplerState_WhiteBorderColorW    set=0x820951F0 get=0x82095230 def=0x0
+SS[ 19] D3DDevice_SetSamplerState_PointBorderEnable    set=0x82095248 get=0x82095290 def=0x1
+
+[sampler_states_table_get_0x8252ECD8]
+SS[  0] D3DDevice_GetSamplerState_AddressU             get=0x82095030
+SS[  1] D3DDevice_GetSamplerState_AddressV             get=0x82095080
+SS[  2] D3DDevice_GetSamplerState_AddressW             get=0x820950D0
+SS[  3] D3DDevice_GetSamplerState_BorderColor          get=0x82094FD0
+SS[  4] D3DDevice_GetSamplerState_MagFilter            get=0x82094AE8
+SS[  5] D3DDevice_GetSamplerState_MinFilter            get=0x82094940
+SS[  6] D3DDevice_GetSamplerState_MipFilter            get=0x82094C00
+SS[  7] D3DDevice_GetSamplerState_MipMapLodBias        get=0x82094E40
+SS[  8] D3DDevice_GetSamplerState_MaxMipLevel          get=0x82094EF8
+SS[  9] D3DDevice_GetSamplerState_MaxAnisotropy        get=0x82094D28
+SS[ 10] D3DDevice_GetSamplerState_MagFilterZ           get=0x82094BB0
+SS[ 11] D3DDevice_GetSamplerState_MinFilterZ           get=0x82094A10
+SS[ 12] D3DDevice_GetSamplerState_SeparateZFilterEnable get=0x82094CB0
+SS[ 13] D3DDevice_GetSamplerState_MinMipLevel          get=0x82094F78
+SS[ 14] D3DDevice_GetSamplerState_TrilinearThreshold   get=0x82095128
+SS[ 15] D3DDevice_GetSamplerState_AnisotropyBias       get=0x82094D98
+SS[ 16] D3DDevice_GetSamplerState_HGradientExpBias     get=0x82095180
+SS[ 17] D3DDevice_GetSamplerState_VGradientExpBias     get=0x820951D8
+SS[ 18] D3DDevice_GetSamplerState_WhiteBorderColorW    get=0x82095230
+SS[ 19] D3DDevice_GetSamplerState_PointBorderEnable    get=0x82095290
+
+[crt]
+memset                                   = 0x824C9E80  # 579 SP / 726 MP callers
+memcpy                                   = 0x824C9FE0  # 664 SP / 836 MP callers
+setjmp                                   = 0x824CBB90  # mflr/mfcr/stfd f14..f31
+longjmp                                  = 0x824CC5C0  # lfd f14..f31 + RtlUnwind
+
+[game_symbols]
+Dvar_FindVar                             = 0x82304258
+Dvar_RegisterBool                        = 0x82305678
+Dvar_RegisterFloat                       = 0x82305700
+Com_Printf                               = 0x8230C428  # Com_PrintError
+Com_Error                                = 0x8229F290
+Sys_Error                                = 0x82334410
+DB_FindXAssetHeader                      = 0x8217EA50
+DB_IsXAssetDefault                       = 0x8217ED10
+PMem_AllocFromSource_NoDebug             = 0x82309428
+# Note: Spec Ops (default.xex) has zero testclient/SV_Bot/sv_maxclients;
+# uses specialops (0x82372CB0), g_coop (0x8202BE48), splitscreen, actor_ (0x8230E500).
