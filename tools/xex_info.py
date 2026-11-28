@@ -51,7 +51,8 @@ def main(path):
         else:
             body = d[val:val + size * 4]
         if name == 'original_pe_name':
-            print(f'  {name}: {body.split(b"\0")[0].decode()}')
+            pe_name = body.split(b'\x00')[0].decode('ascii', 'replace')
+            print(f'  {name}: {pe_name}')
         elif name == 'static_libraries':
             for o in range(0, len(body), 16):
                 lib = body[o:o + 8].split(b'\0')[0].decode()

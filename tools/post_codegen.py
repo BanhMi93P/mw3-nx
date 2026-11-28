@@ -44,6 +44,7 @@ Every step is idempotent, and so is the sequence (a second run on a processed tr
 
   python tools/post_codegen.py [--gen <generated folder>]
 """
+import argparse
 import os
 import re
 import subprocess
@@ -83,21 +84,31 @@ def tool(name):
 
 
 def main():
-    gen = sys.argv[sys.argv.index('--gen') + 1] if '--gen' in sys.argv else GEN
+    ap = argparse.ArgumentParser(add_help=True)
+    ap.add_argument('--gen', default=GEN)
+    ap.add_argument('--image', default=os.environ.get('REXGLUE_DUMP_IMAGE', IMAGE))
+    default_xex = os.path.join(ROOT, 'out', 'tu24_xex', 'default.xex')
+    if not os.path.isfile(default_xex):
+        default_xex = os.path.join(APP, 'assets', 'default.xex')
+    ap.add_argument('--xex', default=default_xex)
+    ap.add_argument('--memcpy', default='')
+    ap.add_argument('--memset', default='')
+    ap.add_argument('--switch-goto-only', default='')
+    args, _ = ap.parse_known_args()
+
+    gen = args.gen
+    image = args.image
+    xex = args.xex
     scratch = os.path.abspath(gen) != os.path.abspath(GEN)  # a copy for measurements: no flavour file
     pch = gen_file(gen, 'pch.h')
-    if not os.path.isfile(IMAGE):
-        sys.exit('post_codegen: out/renut_image.bin is missing (the image dump of the code generator): run the PC '
-                 'build through tools\\pc_env.bat, which sets REXGLUE_DUMP_IMAGE, or set it for one codegen run')
-    xex = os.path.join(APP, 'assets', 'default.xex')
-    # banjo-nx (2026-10-29): and the title update's patch next to it (the image is the patched one).
+    if not os.path.isfile(image):
+        sys.exit(f'post_codegen: {image} is missing (the image dump of the code generator): run codegen with '
+                 'REXGLUE_DUMP_IMAGE set')
     xexp = xex + 'p'
-    if os.path.isfile(xexp) and os.path.getmtime(xexp) > os.path.getmtime(IMAGE):
-        sys.exit('post_codegen: out/renut_image.bin is older than app/assets/default.xexp: run the code generator with '
-                 'REXGLUE_DUMP_IMAGE set (tools\\pc_env.bat does) so it writes the dump of the patched image again')
-    if os.path.isfile(xex) and os.path.getmtime(xex) > os.path.getmtime(IMAGE):
-        sys.exit('post_codegen: out/renut_image.bin is older than app/assets/default.xex: run the code generator with '
-                 'REXGLUE_DUMP_IMAGE set (tools\\pc_env.bat does) so it writes the dump again')
+    if os.path.isfile(xexp) and os.path.getmtime(xexp) > os.path.getmtime(image):
+        sys.exit(f'post_codegen: {image} is older than {xexp}: re-run codegen with REXGLUE_DUMP_IMAGE set')
+    if os.path.isfile(xex) and os.path.getmtime(xex) > os.path.getmtime(image):
+        sys.exit(f'post_codegen: {image} is older than {xex}: re-run codegen with REXGLUE_DUMP_IMAGE set')
     os.environ.setdefault('REXSDK_DIR', os.path.join(ROOT, 'sdk'))
     # cpu_aggressive (2026-10-16): the late rewrites below change statements the analyses parse (r1l for ctx.r1,
     # REX_LR_WRITE_SAME, computed gotos, hoisted checks): on a tree that was processed before they are taken back out
@@ -133,13 +144,10 @@ def main():
     # blur-nx (2026-11-16, the 15 ms batch, #164 / #165): sync, lwsync and eieio with the PowerPC's orderings (lwsync
     # `dmb ishld` + `dmb ishst`, eieio `dmb ishst` on AArch64; g_rex_guest_fence_full puts the full fence back).
     run(tool('guest_fences.py'), '--gen', gen)
-    run(tool('flush_mode_flow.py'), '--redo', '--gen', gen, '--image', IMAGE, '--tomls', *HOOK_TOMLS)
+    run(tool('flush_mode_flow.py'), '--redo', '--gen', gen, '--image', image, '--tomls', *HOOK_TOMLS)
     run(tool('vec_byteswap.py'), '--gen', gen)
     run(tool('pch_neon_shuffles.py'), pch)
-    # --xex: loads of the XEX's import records (kernel variable addresses the loader writes) stay loads (from
-    # peggle2-nx, 2026-10-15; found by futari-nx: 77 such loads were folded here).
-    xex = os.path.join(ROOT, 'app', 'assets', 'default.xex')
-    run(tool('ro_constants.py'), '--gen', gen, '--image', IMAGE, *(['--xex', xex] if os.path.isfile(xex) else []))
+    run(tool('ro_constants.py'), '--gen', gen, '--image', image, *(['--xex', xex] if os.path.isfile(xex) else []))
     run(tool('float_loads.py'), '--gen', gen)
     run(tool('frame_traffic.py'), '--gen', gen)
     run(tool('loop_locals.py'), '--gen', gen)
@@ -149,9 +157,9 @@ def main():
     # fp_sign_ops: exact while the game never selects round-up / round-down (banjo_diag_runtime_census, 2026-10-14:
     # 24 guest FPSCR writes to nearest, 10 toward zero, 0 up or down in 345 s to the level).
     run(tool('fp_sign_ops.py'), '--gen', gen)
-    run(tool('leaf_dead_stores.py'), '--gen', gen, '--image', IMAGE)
+    run(tool('leaf_dead_stores.py'), '--gen', gen, '--image', image)
     run(tool('single_floats.py'), '--gen', gen)
-    run(tool('inline_memcalls.py'), '--gen', gen)
+    run(tool('inline_memcalls.py'), '--gen', gen, '--memcpy', args.memcpy, '--memset', args.memset)
     run(tool('vec_unaligned_stores.py'), '--gen', gen)
     # blur-nx (2026-11-11): stvewx / stvehx lanes read from the register, not stored to the stack and loaded back (the
     # A57 cannot forward the wider store; sdk/include/rex/ppc/vec_lane.h, checked on the device by the forms
@@ -166,18 +174,13 @@ def main():
     run(tool('vec_shift_whole.py'), '--gen', gen)    # vsrw / vsraw as one vector shift; vslw without the dead clamp
     # banjo-nx (2026-10-16, CPU codegen agent): the read-only constants ro_constants.py could not see because a label
     # stood between the base register's constant and the load (loop heads): followed over the control-flow graph.
-    run(tool('ro_constants_cfg.py'), '--gen', gen, '--image', IMAGE, *(['--xex', xex] if os.path.isfile(xex) else []))
-    # banjo-nx (2026-10-15): guest register writes no instruction can read, on leaf_dead_stores.py's analysis; before
-    # the localized copies, so each copy is made from the same statements as its function.
-    # On since 2026-10-15 (the eighteenth package), after its crash was found (the parser missed the mid-asm hooks'
-    # conditional gotos and register arguments) and the PC intro route ran clean with the poison build.
-    # BANJO_DEAD_DEFS_OFF=1 takes any earlier run's rewrites back out instead (--restore-only).
-    if os.environ.get('BANJO_DEAD_DEFS_HOLD'):  # tools/dead_defs_bisect.py has set the files: leave them
+    run(tool('ro_constants_cfg.py'), '--gen', gen, '--image', image, *(['--xex', xex] if os.path.isfile(xex) else []))
+    if os.environ.get('BANJO_DEAD_DEFS_HOLD'):
         print('post_codegen: dead_ctx_defs.py held (BANJO_DEAD_DEFS_HOLD)')
     elif os.environ.get('BANJO_DEAD_DEFS_OFF'):
         run(tool('dead_ctx_defs.py'), '--gen', gen, '--restore-only')
     else:
-        run(tool('dead_ctx_defs.py'), '--gen', gen, '--image', IMAGE,
+        run(tool('dead_ctx_defs.py'), '--gen', gen, '--image', image,
             *([] if os.environ.get('BANJO_DEAD_DEFS_NO_ABI') else ['--abi-indirect']))
     # cpu_aggressive A: a loop header's flush-mode check in front of the loop (178 loops; the copies below get it too).
     # Switch back: BANJO_GEN_FLUSH_HOIST=OFF (REX_FLUSH_HOIST_OFF: the original check in the loop again).
@@ -214,23 +217,10 @@ def main():
     # VMinFp, sdk/include/rex/ppc/diet_ops.h). Before the copies, so they take the same forms.
     run(tool('near_exact.py'), '--gen', gen)
     if not scratch:
-        # sasrt-nx (2026-11-12, its calling-convention stages 1-1d; port 121): whole-program liveness with the vector
-        # registers, right before the copies are made from this same text (localize_native.py checks the stamp):
-        # what a real call need not hand over, the vector LiveOut, the scratch vectors dead after an indirect call.
-        run(tool('reg_liveness.py'), '--gen', gen, '--image', IMAGE)
-        # The localized native copies (app/generated/hot, from sa2-nx): made from the text as it stands after every
-        # step above, so each copy matches the function the build compiles. The list is app/src/cpu/hot/localized.txt;
-        # direct_calls.py (above) has already sent the callers of those functions through their hooks.
-        # 2026-10-22: and the bulk list (app/src/cpu/hot/localized_bulk.txt, from the console profiles: tools/switch_hot_bulk.py).
+        run(tool('reg_liveness.py'), '--gen', gen, '--image', image)
         run(tool('localize_native.py'), '--list', '--bulk')
-        # cpu_aggressive B: the XAudio limiter's copy computes log10 only where the dB value is read (the recompiled
-        # original stays as it is: the hook's guard compares the two). Switch back: BANJO_HOT_LAZY_LOG10=OFF
-        # (-DBANJO_LAZY_LOG10_ON=0) or the key banjo_cpu_native_sub_82B6A678.
-        run(tool('limiter_lazy_log10.py'), '--hot', os.path.join(gen, 'hot'))
-    # cpu_aggressive C: the script interpreters' jump-table dispatch threaded into each handler (computed gotos, GCC
-    # cross-jumping off for these functions only). Switch back: REX_SWITCH_THREAD_OFF / REX_SWITCH_GOTO_OFF.
-    run(tool('switch_goto.py'), '--gen', gen, '--thread', '--only',
-        'sub_8299D480,sub_829A75E8,sub_8299E2E8,sub_82C3D4E8,sub_829AA068')
+    if args.switch_goto_only:
+        run(tool('switch_goto.py'), '--gen', gen, '--thread', '--only', args.switch_goto_only)
     # cpu_aggressive D: proven link-register write-backs (the value ctx.lr already holds) compile to nothing on the
     # Switch; REX_LR_WRITE_SAME_CHECK (PC verify) tests every one. Before r1_local.py (its patterns name ctx.r1).
     proofs = os.path.join(ROOT, 'out', 'cpu_aggressive_proofs')
@@ -283,7 +273,7 @@ def main():
     # Written only when it changes (from sa2-nx): the file is a CMake configure dependency (app/CMakeLists.txt), and
     # rewriting it made every build re-run CMake, rebuild the generator and run the codegen again.
     text = 'optimised codegen' + (f' ({", ".join(extras)})' if extras else '')
-    path = os.path.join(GEN, 'codegen_flavor.txt')
+    path = os.path.join(gen, 'codegen_flavor.txt')
     try:
         old_text = open(path, encoding='utf-8').read()
     except OSError:
@@ -291,11 +281,11 @@ def main():
     if old_text != text:
         with open(path, 'w', encoding='utf-8', newline='\n') as f:
             f.write(text)
-    keep_unchanged_times(GEN)
+    keep_unchanged_times(gen, xex)
     print('post_codegen: optimised codegen steps done')
 
 
-def keep_unchanged_times(gen):
+def keep_unchanged_times(gen, xex=None):
     """banjo-nx (2026-10-16): a CMake re-run (any new file under app/src) runs the code generator again, which writes
     every generated file anew; the steps above then give most of them exactly the text they had. A file whose text is
     the one of the last run gets its old modification time back, so ninja does not compile it again (a full rebuild of
@@ -310,8 +300,9 @@ def keep_unchanged_times(gen):
     new = {}
     kept = 0
     # The inputs of the generator's build step besides the manifest (codegen.d, and the generator itself).
-    inputs = [os.path.join(os.path.dirname(gen), 'renut_config.toml'), os.path.join(os.path.dirname(gen), 'assets',
-              'default.xex'), os.path.join(os.path.dirname(gen), 'config', 'renut_funcs.toml'),
+    inputs = [os.path.join(os.path.dirname(gen), 'renut_config.toml'),
+              xex or os.path.join(os.path.dirname(gen), 'assets', 'default.xex'),
+              os.path.join(os.path.dirname(gen), 'config', 'renut_funcs.toml'),
               os.path.join(os.path.dirname(gen), 'config', 'renut_hooks.toml'),
               os.path.join(os.environ.get('REXSDK_DIR', os.path.join(ROOT, 'sdk')), 'out', 'win-amd64', 'rexglue.exe')]
     floor = max([os.stat(p).st_mtime_ns for p in inputs if os.path.isfile(p)] or [0])

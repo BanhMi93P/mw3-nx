@@ -764,6 +764,7 @@ const BindInfo* BindList(std::size_t& out_count) {
 // =============================================================================
 void renutMnk_PadConnectMask() {
   g_no_physical_pad = false;
+#if 0  // TODO(mw3-nx): map MW3 XInput connected mask address if needed
   if (!REXCVAR_GET(mnk_controls)) {
     return;
   }
@@ -771,12 +772,13 @@ void renutMnk_PadConnectMask() {
   if (!base) {
     return;
   }
-  constexpr uint32_t kConnectedMask = 0x82E0B14C;
+  constexpr uint32_t kConnectedMask = 0x0;
   if (RdBE32(base, kConnectedMask) != 0) {
     return;  // a real pad is present -- don't add a second one
   }
   g_no_physical_pad = true;
   WrBE32(base, kConnectedMask, 1u << PadSlot());
+#endif
 }
 
 // =============================================================================

@@ -1,8 +1,12 @@
 # Game-derived content: never commit
 assets/
-app/assets/
+app/assets/*
+!app/assets/startup.png
+!app/assets/installer.jpg
 app/generated/*
 !app/generated/rexglue.cmake
+app/generated_mp/*
+!app/generated_mp/rexglue.cmake
 app/out/
 out/
 *.xex
