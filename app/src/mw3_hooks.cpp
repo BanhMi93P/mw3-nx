@@ -71,6 +71,15 @@ std::string_view SafeGuestString(const uint8_t *base, uint32_t va) {
 #define MW3_W2_TABLE_VA 0x82522EE8u
 #endif
 
+inline bool TouchesPhysicalView(uint32_t addr, uint32_t len) noexcept {
+  const uint64_t end = uint64_t(addr) + len;
+  if (end <= 0x7F000000ull)
+    return false;
+  if (addr >= 0x80000000u && end <= 0xA0000000ull)
+    return false;
+  return true;
+}
+
 // void* memset(void* dst, int val, size_t len)
 REX_HOOK_RAW(MW3_HOOK_MEMSET) {
   const uint32_t dst = ctx.r3.u32;
@@ -78,7 +87,8 @@ REX_HOOK_RAW(MW3_HOOK_MEMSET) {
   const uint32_t len = ctx.r5.u32;
   if (dst && len) {
     std::memset(GuestRaw(base, dst), static_cast<int>(val), len);
-    rex::memory::MarkStoreCardsAt(base, dst, len);
+    if (TouchesPhysicalView(dst, len))
+      rex::memory::MarkStoreCardsAt(base, dst, len);
   }
   ctx.r3.u64 = dst;
 }
@@ -89,8 +99,13 @@ REX_HOOK_RAW(MW3_HOOK_MEMCPY) {
   const uint32_t src = ctx.r4.u32;
   const uint32_t len = ctx.r5.u32;
   if (dst && src && len && dst != src) {
-    std::memmove(GuestRaw(base, dst), GuestRaw(base, src), len);
-    rex::memory::MarkStoreCardsAt(base, dst, len);
+    if (!TouchesPhysicalView(dst, len) && !TouchesPhysicalView(src, len) &&
+        (uint64_t(dst) + len <= uint64_t(src) || uint64_t(src) + len <= uint64_t(dst)))
+      std::memcpy(GuestRaw(base, dst), GuestRaw(base, src), len);
+    else
+      std::memmove(GuestRaw(base, dst), GuestRaw(base, src), len);
+    if (TouchesPhysicalView(dst, len))
+      rex::memory::MarkStoreCardsAt(base, dst, len);
   }
   ctx.r3.u64 = dst;
 }

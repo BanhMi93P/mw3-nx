@@ -10,6 +10,7 @@
  * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
  */
 
+#include <atomic>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -102,7 +103,21 @@ class ObjectTable {
   // object holds the global critical region as before and this lock too, only around the write itself (no call out
   // while holding it), so a lookup sees a whole entry and retains its object before a removal can release it.
   // Order: the global critical region, then this.
+  struct alignas(64) ReaderShard {
+    std::atomic<uint32_t> active{0};
+  };
+  struct WriteGuard {
+    ObjectTable& owner;
+    std::unique_lock<std::mutex> lock;
+    explicit WriteGuard(ObjectTable& o);
+    ~WriteGuard();
+    WriteGuard(const WriteGuard&) = delete;
+    WriteGuard& operator=(const WriteGuard&) = delete;
+  };
+
   std::mutex table_mutex_;
+  std::atomic<uint32_t> writer_active_{0};
+  ReaderShard reader_shards_[16];
   uint32_t table_capacity_ = 0;
   ObjectTableEntry* table_ = nullptr;
   uint32_t last_free_entry_ = 0;

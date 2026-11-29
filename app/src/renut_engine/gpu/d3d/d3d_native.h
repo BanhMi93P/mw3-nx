@@ -120,7 +120,7 @@ inline bool g_tags_apart = true;
 
 // One slot a cache line (recording threads mark their devices' at once): the devices' 1 to kTouchSlots - 1, then the
 // sinks (by the device's address, so two devices' marks meet on one line only by chance).
-constexpr u32 kTouchSlots = 16, kTouchSinks = 16;
+constexpr u32 kTouchSlots = 64, kTouchSinks = 16;
 struct alignas(64) TouchSlot {
   uint64_t chunks = 0;
 };
@@ -131,7 +131,7 @@ inline std::atomic<u32> g_touch_va[kTouchSlots] = {};
 // device's slot with one load and no call (a thread_local is a call on the Switch: __aarch64_read_tp). A device takes
 // its slot here when it gets one (TrackDeviceTouches, at its creation: before any thread uses it); an entry another
 // device's took is found again by TouchSlotSlow.
-constexpr u32 kTouchMapBits = 6;
+constexpr u32 kTouchMapBits = 8;
 inline std::atomic<uint64_t> g_touch_map[1u << kTouchMapBits] = {};
 constexpr u32 TouchMapIndex(u32 va) {
   return (va * 0x9E3779B1u) >> (32 - kTouchMapBits);

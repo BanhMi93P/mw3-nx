@@ -4294,6 +4294,7 @@ struct alignas(64) GeometryAnswer {
   u32 bytes = 0;
   u32 count = 0;  // a stream's source vertices (a draw's base is below), an index buffer's indices
   u32 proven = 0;  // banjo-nx (2026-10-28): g_flush_serial's low word when its copy was last proven through it
+  u32 stream_voff = 0;  // normalized shared-VB vertex offset inside copy
 };
 struct alignas(64) GeometryObject {
   u32 key[6] = {};
@@ -4302,6 +4303,7 @@ struct alignas(64) GeometryObject {
   GeometryAnswer answer[2];  // lines 1 and 2
 };
 static_assert(sizeof(GeometryAnswer) == 64 && sizeof(GeometryObject) == 192);
+static size_t GuestReadablePrefix(const u8 *p, size_t len);
 namespace {
 // banjo-nx (2026-10-28, the heap): 32,768 (65,536): the d4 console run made 1,648 in twelve minutes of title and city,
 // and static tables come out of the heap a loader gives the NRO; the geometry objects below took the room.
@@ -5270,6 +5272,7 @@ struct Geometry {
   u32 first_index = 0;
   i32 base_vertex = 0;
   u32 whole_base = 0;
+  u32 whole_stream_offset[kMaxVertexStreams] = {};
 };
 
 // Reads 'count' guest indices into g_indices.
@@ -5935,6 +5938,9 @@ struct StreamSource {
   u32 vertex_count = 0;      // vertices available from data
   u32 cpu_address = 0;       // guest VA of data, when read through the vertex buffer
   bool held = false;         // sasrt-nx (sasrt_renut_exports_held): data is a kept export's, not guest memory
+  const u8 *vb_base_data = nullptr;  // guest VB base pointer when SetStreamSource offset > 0
+  u32 vb_total_bytes = 0;
+  u32 vb_byte_offset = 0;
 };
 
 // 'shader_strides': the strides in the vertex shader's microcode when the draw
@@ -5993,9 +5999,13 @@ StreamSource GetStreamSource(const GuestDevice &device, const DrawCall &call,
   if (have_vb) {
     const u32 cpu_base = vb_words[0] & ~3u;
     const u32 gpu_base = d3d::CpuToGpuAddress(cpu_base);
+    const u32 vb_bytes = vb_words[1] & 0x3FFFFFCu;
     if (cpu_base >= 0x20000000u && gpu_address >= gpu_base &&
-        gpu_address - gpu_base < (vb_words[1] & 0x3FFFFFCu)) {
-      src.cpu_address = cpu_base + (gpu_address - gpu_base);
+        gpu_address - gpu_base < vb_bytes) {
+      src.vb_base_data = GuestPtr<const u8>(cpu_base);
+      src.vb_total_bytes = vb_bytes;
+      src.vb_byte_offset = gpu_address - gpu_base;
+      src.cpu_address = cpu_base + src.vb_byte_offset;
       src.data = GuestPtr<const u8>(src.cpu_address);
     }
   }
@@ -6012,6 +6022,9 @@ StreamSource GetStreamSource(const GuestDevice &device, const DrawCall &call,
           !HeldExportOverwritten(it->first, it->second, src.stride)) {  // renut-ultimate (audit, 2026-11-07)
         src.data = it->second.data->data() + off;
         src.held = true;
+        src.vb_base_data = nullptr;
+        src.vb_total_bytes = 0;
+        src.vb_byte_offset = 0;
         ++g_held_reads;
       }
     }
@@ -6437,6 +6450,9 @@ CachedStream *WholeStreamCopy(const StreamKey &key, const HostVertexStream &hs) 
     ++g_stream_cache_refused;
     return WholeMiss<CachedStream>(kWhyStreamFull);
   }
+  const size_t guest_bytes = size_t(key.count) * key.stride;
+  if (GuestReadablePrefix(key.guest, guest_bytes) < guest_bytes)
+    return WholeMiss<CachedStream>(kWhyStreamSource);
   const PoolSpan copy = g_copy_pool.Allocate(bytes);
   if (!copy)
     return WholeMiss<CachedStream>(kWhyAlloc);
@@ -6804,11 +6820,13 @@ bool GeometryObjectsHit(const DrawCall &call, const ShaderRecord &vs, const u32 
         }
       }
     }
-    if (!a || uint64_t(base) >= a->count) {
+    if (!a || uint64_t(a->stream_voff) + uint64_t(base) >= a->count) {
       ++g_geo_misses;
       return false;
     }
     if (exports_pending) {
+      if (a->stream_voff)
+        return false;
       const u32 fetch_index = d3d::kFirstVertexFetchIndex + d3d::StreamFetchIndex(stream);
       if (PendingExportSlotsMemo(kExportAnswerFetch + ((fetch_index - 64) & 31), o->key[0] & ~3u,
                                  o->key[1] & 0x3FFFFFCu))
@@ -6824,6 +6842,7 @@ bool GeometryObjectsHit(const DrawCall &call, const ShaderRecord &vs, const u32 
     if (a->proven != u32(g_flush_serial))
       const_cast<GeometryAnswer *>(a)->proven = u32(g_flush_serial);  // (PrefetchGeometryCopies' cards)
     copies[stream] = &c;
+    g.whole_stream_offset[stream] = a->stream_voff;
     __builtin_prefetch(&c.copy);  // BindWholeStreams reads the copy's span
   }
   if (call.indexed) {
@@ -6906,6 +6925,7 @@ struct WholeRepeat {
   plume::RenderIndexBufferView index_view{};
   CachedIndices *ci = nullptr;
   CachedStream *copies[kMaxVertexStreams] = {};
+  u32 stream_voff[kMaxVertexStreams] = {};
 };
 // sasrt-nx (2026-11-20, sasrt_rt2_repeat_ring; the second render-thread round's #41): the last four answers, not one
 // (draws that take turns between a few meshes of one kick: a kart's body and wheels, a view's props); [0] alone off.
@@ -6963,6 +6983,7 @@ bool WholeRepeatHit(const GuestDevice &device, const DrawCall &call, const Shade
   for (u32 left = r.used; left; left &= left - 1) {
     const u32 s = u32(std::countr_zero(left));
     copies[s] = r.copies[s];
+    g.whole_stream_offset[s] = r.stream_voff[s];
   }
   g.whole_base = u32(base);
   g.whole = true;
@@ -7049,6 +7070,8 @@ bool WholeGeometryTry(const GuestDevice &device, const DrawCall &call, const Sha
     return true;
   StreamKey keys[kMaxVertexStreams];
   u32 key_streams[kMaxVertexStreams];
+  u32 key_voffs[kMaxVertexStreams] = {};
+  bool any_voff = false;
   u32 key_count = 0, memo_streams = 0;  // memo_streams: the keys (by their index) not their slot's last copy
   for (u32 left = layout.used_mask; left; left &= left - 1) {
     const u32 stream = u32(std::countr_zero(left));
@@ -7086,7 +7109,28 @@ bool WholeGeometryTry(const GuestDevice &device, const DrawCall &call, const Sha
                                  device.VertexFetchWord(fetch_index, 1) & 0x3FFFFFCu))
         return WholeMiss<void>(kWhyStreamExport) != nullptr;
     }
-    const StreamKey key{src.data, layout_hash, stream, src.stride, src.vertex_count, src.endian};
+    const u8 *key_guest = src.data;
+    u32 key_count_verts = src.vertex_count;
+    u32 voff = 0;
+    if (!src.held && src.vb_base_data && src.vb_byte_offset != 0 && (src.vb_byte_offset % src.stride) == 0) {
+      const u32 vb_voff = src.vb_byte_offset / src.stride;
+      const u32 vb_total_verts = src.vb_total_bytes / src.stride;
+      if (vb_total_verts > vb_voff && uint64_t(vb_voff) + uint64_t(base) < vb_total_verts &&
+          uint64_t(vb_voff) + src.vertex_count <= vb_total_verts) {
+        const u32 fetch_index = d3d::kFirstVertexFetchIndex + d3d::StreamFetchIndex(stream);
+        const bool vb_exported = exports_pending &&
+                                 PendingExportSlotsMemo(kExportAnswerFetch + ((fetch_index - 64) & 31),
+                                                        d3d::CpuToGpuAddress(src.cpu_address - src.vb_byte_offset),
+                                                        src.vb_total_bytes);
+        if (!vb_exported) {
+          key_guest = src.vb_base_data;
+          key_count_verts = vb_total_verts;
+          voff = vb_voff;
+          any_voff = true;
+        }
+      }
+    }
+    const StreamKey key{key_guest, layout_hash, stream, src.stride, key_count_verts, src.endian};
     const WholeLastStream &last = g_whole_last_stream[stream % kMaxVertexStreams];
     if (last.c && last.key == key) {
       __builtin_prefetch(last.c);
@@ -7095,6 +7139,7 @@ bool WholeGeometryTry(const GuestDevice &device, const DrawCall &call, const Sha
       g_stream_memo.PrefetchSlot(key);
       memo_streams |= 1u << key_count;
     }
+    key_voffs[key_count] = voff;
     key_streams[key_count] = stream;
     keys[key_count++] = key;
   }
@@ -7126,6 +7171,7 @@ bool WholeGeometryTry(const GuestDevice &device, const DrawCall &call, const Sha
     if (!c)
       return false;
     copies[stream] = c;
+    g.whole_stream_offset[stream] = key_voffs[i];
   }
   CachedIndices *ci = nullptr;
   if (call.indexed) {
@@ -7172,6 +7218,7 @@ bool WholeGeometryTry(const GuestDevice &device, const DrawCall &call, const Sha
       a.guest = keys[i].guest;
       a.bytes = keys[i].count * keys[i].stride;
       a.count = keys[i].count;
+      a.stream_voff = key_voffs[i];
       ++g_geo_answers;
     }
     if (call.indexed && res->index_obj) {
@@ -7187,7 +7234,7 @@ bool WholeGeometryTry(const GuestDevice &device, const DrawCall &call, const Sha
     }
   }
   // banjo-nx (2026-10-27, #8): kept as the mesh's object (the probe's streams are the keys', in the same order).
-  if (mesh && probe.count == key_count)
+  if (mesh && !any_voff && probe.count == key_count)
     MeshObjectKeep(call, probe, layout, layout_hash, vs, shader_strides, u32(base), keys, copies, ci, index_key);
   // blur-nx (2026-11-18, #4): this answer for the next draws of the kick (WholeRepeat).
   if (repeat_on) {
@@ -7208,7 +7255,8 @@ bool WholeGeometryTry(const GuestDevice &device, const DrawCall &call, const Sha
       r.used |= 1u << s;
       WholeRepeatWords(device, s, r.words[s]);
       r.copies[s] = copies[s];
-      r.min_vertices = std::min<uint64_t>(r.min_vertices, keys[i].count);
+      r.stream_voff[s] = key_voffs[i];
+      r.min_vertices = std::min<uint64_t>(r.min_vertices, keys[i].count - key_voffs[i]);
     }
     r.indexed = call.indexed;
     if (call.indexed) {
@@ -7281,8 +7329,9 @@ void VerifyWholeGeometry(const GuestDevice &device, const DrawCall &call, const 
     const u32 count = hi - lo + 1;
     fresh.resize(size_t(count) * hs.host_stride);
     ConvertVertices(hs, src.data + size_t(lo) * src.stride, src.stride, count, src.endian, fresh.data());
-    ok = std::memcmp(static_cast<const u8 *>(copies[stream]->copy.cpu) + size_t(lo) * hs.host_stride, fresh.data(),
-                     fresh.size()) == 0;
+    ok = std::memcmp(static_cast<const u8 *>(copies[stream]->copy.cpu) +
+                         (size_t(lo) + g.whole_stream_offset[stream]) * hs.host_stride,
+                     fresh.data(), fresh.size()) == 0;
   }
   if (!ok) {
     static uint32_t logged = 0;
@@ -7302,7 +7351,8 @@ static void FillMissingInputDefaults(void *cpu) {
   std::memcpy(cpu, values, sizeof(values));
 }
 
-bool BindWholeStreams(const HostVertexLayout &layout, CachedStream *const copies[kMaxVertexStreams], u32 base) {
+bool BindWholeStreams(const HostVertexLayout &layout, CachedStream *const copies[kMaxVertexStreams], u32 base,
+                      const u32 stream_offsets[kMaxVertexStreams]) {
   plume::RenderCommandList *cmd = State().command_list;
   g_bound_stream_count = 0;
   for (u32 left = layout.used_mask; left; left &= left - 1) {
@@ -7310,11 +7360,13 @@ bool BindWholeStreams(const HostVertexLayout &layout, CachedStream *const copies
     const HostVertexStream &hs = layout.streams[stream];
     if (!hs.used)
       continue;
-    // From the draw's base vertex (Geometry::whole_base; WholeGeometryLocked checked it is inside the copy).
+    // From the draw's base vertex (Geometry::whole_base + whole_stream_offset[stream]).
     plume::RenderBufferReference ref = copies[stream]->copy.Ref();
-    const u32 skip = base * hs.host_stride;
+    const uint64_t skip = (uint64_t(base) + uint64_t(stream_offsets[stream])) * hs.host_stride;
+    if (skip >= copies[stream]->bytes)
+      return false;
     ref.offset += skip;
-    const plume::RenderVertexBufferView view(ref, copies[stream]->bytes - skip);
+    const plume::RenderVertexBufferView view(ref, u32(copies[stream]->bytes - skip));
     const plume::RenderInputSlot slot(stream, hs.host_stride, plume::RenderInputSlotClassification::PER_VERTEX_DATA);
     BindHashed(cmd, view, slot);
   }
@@ -12540,7 +12592,8 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
   // banjo-nx (2026-11-21, its lean batch): sasrt_rt4_export_reads_fast's call apart, so the common call keeps the
   // constant empty streams (one call with the runtime value left LTO no specialised copy of BindStreams for the fast
   // path: one 14 KB copy at every draw).
-  if (whole ? !BindWholeStreams(declaration->layout, whole_copies, base_draw ? 0u : geometry.whole_base)
+  if (whole ? !BindWholeStreams(declaration->layout, whole_copies, base_draw ? 0u : geometry.whole_base,
+                                geometry.whole_stream_offset)
             : export_streams ? !BindStreams(device, call, *vs, shader_strides, declaration->layout,
                                             declaration->layout_hash, geometry, export_gpu_streams, nullptr)
                              : !BindStreams(device, call, *vs, shader_strides, declaration->layout,
@@ -14771,7 +14824,7 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
     SetRootDescriptor(cmd, plume::RenderBufferReference(memexport), kDrawRootMemExport);
   }
 
-  if (whole ? !BindWholeStreams(declaration->layout, whole_copies, geometry.whole_base)
+  if (whole ? !BindWholeStreams(declaration->layout, whole_copies, geometry.whole_base, geometry.whole_stream_offset)
             : !BindStreams(device, call, *vs, shader_strides, declaration->layout, declaration->layout_hash, geometry,
                            gpu_streams, stream_sources)) {
     return false;

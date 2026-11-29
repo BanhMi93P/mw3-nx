@@ -577,10 +577,7 @@ class PosixConditionBase {
       // its notify could wake. A thread that arrives later finds the state already changed and does not block.
       // Port 146 (thread_mutant_release_lockfree): a sequentially consistent increment, before the predicate's last
       // test in the wait below, so a mutant's release without the mutex either is seen by that test or sees this.
-      if (MutantLockfree())
-        __atomic_fetch_add(&cond_waiters_, 1u, __ATOMIC_SEQ_CST);
-      else
-        ++cond_waiters_;
+      __atomic_fetch_add(&cond_waiters_, 1u, __ATOMIC_SEQ_CST);
       if (timeout == std::chrono::milliseconds::max()) {
         cond_.wait(lock, predicate);
         executed = true;  // Did not time out;
@@ -592,10 +589,7 @@ class PosixConditionBase {
         executed = cond_.wait_for(lock, timeout, predicate);
 #endif
       }
-      if (MutantLockfree())  // port 146: read without the mutex by a mutant's release
-        __atomic_fetch_sub(&cond_waiters_, 1u, __ATOMIC_SEQ_CST);
-      else
-        --cond_waiters_;
+      __atomic_fetch_sub(&cond_waiters_, 1u, __ATOMIC_SEQ_CST);
     }
     if (executed) {
       if (interrupt && !signaled()) {
@@ -814,6 +808,9 @@ class PosixConditionBase {
   std::condition_variable cond_;
   std::mutex mutex_;
   uint32_t cond_waiters_ = 0;  // threads blocked in Wait() on cond_; guarded by mutex_
+  bool HasMultiWaiters() const noexcept {
+    return multi_count_.load(std::memory_order_acquire) != 0;
+  }
 
  private:
   std::mutex multi_mutex_;
@@ -836,10 +833,19 @@ class PosixCondition<Event> : public PosixConditionBase {
   virtual ~PosixCondition() = default;
 
   bool Signal() override {
+    static const bool skip_idle = REXCVAR_GET(thread_signal_skip_idle);
 #if defined(__SWITCH__)
     // sasrt-nx (2026-11-10; port 65, thread_event_address_wait): the blocked threads sleep on address_'s word; an
     // auto-reset Set that finds one blocked releases it (a grant), a manual-reset Set every one blocked now.
     if (AddressWaitOn()) {
+      if (skip_idle) {
+        std::atomic_thread_fence(std::memory_order_seq_cst);
+        if (__atomic_load_n(&signal_, __ATOMIC_SEQ_CST) && address_.blocked_acquire() == 0 &&
+            !HasMultiWaiters()) {
+          REX_SYS_COUNT(rex::syscount::kSignalIdle, 1);
+          return true;
+        }
+      }
       int32_t wake;
       {
         auto lock = std::unique_lock<std::mutex>(mutex_);
@@ -854,10 +860,18 @@ class PosixCondition<Event> : public PosixConditionBase {
       return true;
     }
 #endif
+    if (skip_idle) {
+      std::atomic_thread_fence(std::memory_order_seq_cst);
+      if (__atomic_load_n(&signal_, __ATOMIC_SEQ_CST) &&
+          __atomic_load_n(&cond_waiters_, __ATOMIC_ACQUIRE) == 0 && !HasMultiWaiters()) {
+        REX_SYS_COUNT(rex::syscount::kSignalIdle, 1);
+        return true;
+      }
+    }
     uint32_t waiters;
     {
       auto lock = std::unique_lock<std::mutex>(mutex_);
-      signal_ = true;
+      __atomic_store_n(&signal_, true, __ATOMIC_SEQ_CST);
       waiters = cond_waiters_;
     }
     // Notified after the lock is released: a woken waiter (on Horizon the XMA decoder runs above the guest
@@ -869,7 +883,8 @@ class PosixCondition<Event> : public PosixConditionBase {
 
   void Reset() {
     auto lock = std::unique_lock<std::mutex>(mutex_);
-    signal_ = false;
+    __atomic_store_n(&signal_, false, __ATOMIC_SEQ_CST);
+    std::atomic_thread_fence(std::memory_order_seq_cst);
   }
 
 #if defined(__SWITCH__)
@@ -960,10 +975,11 @@ class PosixCondition<Event> : public PosixConditionBase {
   };
   detail::AddressEventCore<HorizonArbiter> address_;
 #endif
-  inline bool signaled() const override { return signal_; }
+  inline bool signaled() const override { return __atomic_load_n(&signal_, __ATOMIC_RELAXED); }
   inline void post_execution() override {
     if (!manual_reset_) {
-      signal_ = false;
+      __atomic_store_n(&signal_, false, __ATOMIC_SEQ_CST);
+      std::atomic_thread_fence(std::memory_order_seq_cst);
     }
   }
   bool signal_;
@@ -1277,10 +1293,10 @@ class PosixCondition<Timer> : public PosixConditionBase {
   }
 
  private:
-  inline bool signaled() const override { return signal_; }
+  inline bool signaled() const override { return __atomic_load_n(&signal_, __ATOMIC_RELAXED); }
   inline void post_execution() override {
     if (!manual_reset_) {
-      signal_ = false;
+      __atomic_store_n(&signal_, false, __ATOMIC_SEQ_CST);
     }
   }
   std::weak_ptr<TimerQueueWaitItem> wait_item_;
