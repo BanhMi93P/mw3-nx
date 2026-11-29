@@ -1753,7 +1753,7 @@ BANJO_RENUT_HOOK(sub_820972C8, SetTextureHeader_hook);
 BANJO_RENUT_HOOK(sub_82095FC8, GetMaxMipLevels_hook);
 BANJO_RENUT_HOOK(sub_82095F30, BlockSizeOfGpuFormat_hook);
 BANJO_RENUT_HOOK(sub_82096050, AlignTextureDimensions_hook);
-BANJO_RENUT_HOOK(sub_82096170, GetMipTailLevelOffsetCoords_hook);
+BANJO_RENUT_HOOK(sub_82096170, FindTextureSize_hook);
 namespace {
 [[maybe_unused]] const void *const kUnusedResourceHooks[] = {
     (const void *)&D3DVertexBuffer_Unlock_hook,
@@ -1770,7 +1770,7 @@ namespace {
     (const void *)&D3DVolumeTexture_GetVolumeLevel_hook,
     (const void *)&D3DDevice_CreateVertexBuffer_hook,
     (const void *)&D3DDevice_CreateIndexBuffer_hook,
-    (const void *)&FindTextureSize_hook,
+    (const void *)&GetMipTailLevelOffsetCoords_hook,
     (const void *)&GetTextureDimensions_hook,
     (const void *)&GetGpuTextureDimensions_hook,
 };

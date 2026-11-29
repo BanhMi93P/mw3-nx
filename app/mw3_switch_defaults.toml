@@ -16,29 +16,58 @@ banjo_deko3d_native_16bit = false
 banjo_renut_dynamic_texture_rows = false
 banjo_renut_keep_unused_targets = false
 blur_renut_texture_pool = false
-banjo_renut_stream_redeem = false
+banjo_renut_stream_redeem = true
 blur_renut_wipe_overwritten = true
-banjo_renut_kick_reuse = false
+banjo_renut_kick_reuse = true
+banjo_renut_exact_streams = false
+banjo_renut_whole_buffers = false
+banjo_renut_draw_counts = false
+banjo_renut_tags_check = 256
+banjo_deko3d_log_misses = false
 
 # ARM64 memory-ordering & IO safety
 blur_guest_cas_relaxed = false
 blur_guest_fences_split = false
 
 # Latency, pacing & allocator safety
-banjo_async_present = false
+banjo_async_present = true
 rr6_frames_ahead = 0
 blur_small_alloc_mb = 0
-banjo_system_core = 2
-banjo_system_core_uam = true
+banjo_system_core = 1
+banjo_system_core_uam = false
 banjo_deko3d_compile_wait_boost = true
 audio_xma_kick_without_lock = false
+banjo_xma_frame_cache = true
+
+# CPU core pinning & synchronization tuning (keep core 1 clear for render thread, core 3 for system/audio)
+switch_thread_cores = "Main XThread=0x1,Server=0x4,Database=0x5,Backend=0x5,Stream=0x5,Worker0=0x5,Worker1=0x5,Worker2=0x5,XMA Decoder=0x8,Audio Worker=0x8"
+switch_thread_priorities = "Main XThread=0x38,Server=0x38,Worker0=0x39,Worker1=0x39,Worker2=0x39"
+switch_yield_backoff_exempt = "Main XThread,Server,Worker0,Worker1,Worker2"
+kernel_critsec_spin = 512
+global_lock_spin = 96
+thread_event_spin = 16
+thread_semaphore_address_wait = true
 
 # Deko3D >40 FPS performance optimizations
 banjo_deko3d_depth_handover = true
 banjo_deko3d_depth24 = true
+banjo_deko3d_depth_compression = true
+banjo_deko3d_zcull = true
+banjo_deko3d_alpha_spec = true
+banjo_deko3d_tess_spec = true
+banjo_deko3d_vs_outputs = true
+banjo_deko3d_uam_prmt = true
+banjo_deko3d_uam_gvn = true
+banjo_deko3d_uam_uniform_branches = true
+banjo_deko3d_early_hoist = true
+banjo_deko3d_barrier_merge = true
+banjo_deko3d_barrier_lean = true
+banjo_deko3d_draw_resolves = true
+banjo_deko3d_vtx_dedupe = true
 banjo_deko3d_push_constants = true
 banjo_deko3d_ring_cleaner = true
-banjo_deko3d_kick_submit = false
+banjo_deko3d_kick_submit = true
+banjo_deko3d_progressive_submit = true
 banjo_deko3d_txq_constants = true
 banjo_deko3d_early_z = true
 banjo_deko3d_async_variants = true
@@ -51,9 +80,7 @@ banjo_renut_pipeline_memo = true
 banjo_renut_literals_resident = true
 banjo_renut_clear_repeat = true
 banjo_gpu_boost = true
-banjo_display_sync = true
-banjo_display_phase_auto = true
-banjo_display_phase_max_us = 12000
+banjo_display_sync = false
 
 renut_format_7e3_rg11b10 = true
 renut_vsync = false

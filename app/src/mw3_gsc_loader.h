@@ -16,6 +16,7 @@
 #include <rex/logging.h>
 #include <rex/memory/utils.h>
 #include <rex/ppc.h>
+#include <rex/system/xmemory.h>
 
 namespace mw3::mod {
 
@@ -33,11 +34,11 @@ struct GSCBinHeader {
 static_assert(sizeof(GSCBinHeader) == 16);
 
 inline const uint8_t* GuestRaw(const uint8_t* base, uint32_t va) {
-  return base + va + (va >= 0xE0000000u ? 0x1000u : 0u);
+  return base + va + rex::memory::detail::PhysicalHostOffset(va);
 }
 
 inline uint8_t* GuestRaw(uint8_t* base, uint32_t va) {
-  return base + va + (va >= 0xE0000000u ? 0x1000u : 0u);
+  return base + va + rex::memory::detail::PhysicalHostOffset(va);
 }
 
 template <typename T>
@@ -48,6 +49,7 @@ inline T GuestRead(const uint8_t* base, uint32_t va) {
 template <typename T>
 inline void GuestWrite(uint8_t* base, uint32_t va, T val) {
   rex::memory::store_and_swap<T>(GuestRaw(base, va), val);
+  rex::memory::MarkStoreCardsAt(base, va, static_cast<uint32_t>(sizeof(T)));
 }
 
 inline std::string ReadGuestCString(const uint8_t* base, uint32_t va, size_t max_len = 512) {
@@ -68,6 +70,7 @@ inline void WriteGuestCString(uint8_t* base, uint32_t va, std::string_view s, si
   if (n > 0)
     std::memcpy(dst, s.data(), n);
   dst[n] = 0;
+  rex::memory::MarkStoreCardsAt(base, va, static_cast<uint32_t>(n + 1));
 }
 
 inline int CaseInsensitiveCompare(const char* a, const char* b) {
@@ -227,6 +230,8 @@ class GscOverrideStore {
       arena_used_ = mark;
       return 0;
     }
+    rex::memory::MarkStoreCardsAt(base, buf_va, hdr.compressed_len);
+    rex::memory::MarkStoreCardsAt(base, bc_va, hdr.bytecode_len);
 
     WriteGuestCString(base, name_va, name, name_sz);
     // Guest ScriptFile struct layout (24 bytes BE):

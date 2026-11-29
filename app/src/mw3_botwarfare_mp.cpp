@@ -476,6 +476,7 @@ REX_HOOK_RAW(sub_820D89F0) {
     GuestStackFrame frame(ctx, 512);
     const uint32_t cmd_va = frame.Alloc(kSizeofUsercmd, 4);
     std::memset(GuestRaw(base, cmd_va), 0, kSizeofUsercmd);
+    rex::memory::MarkStoreCardsAt(base, cmd_va, kSizeofUsercmd);
     ctx.r3.u64 = client_va;
     __imp__sub_822C6DD0(ctx, base);
     ctx.r3.u64 = client_va;
@@ -803,6 +804,7 @@ REX_HOOK_RAW(sub_822C7D60) {
     *reinterpret_cast<int8_t*>(GuestRaw(base, bot_cmd_va + 38)) = snapshot.remote_angles[0];
     *reinterpret_cast<int8_t*>(GuestRaw(base, bot_cmd_va + 39)) = snapshot.remote_angles[1];
   }
+  rex::memory::MarkStoreCardsAt(base, bot_cmd_va, kSizeofUsercmd);
 
   ctx.r3.u64 = client_va;
   ctx.r4.u64 = bot_cmd_va;

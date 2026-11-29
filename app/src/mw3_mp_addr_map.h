@@ -498,7 +498,7 @@
 #define __imp__sub_82095FC8 __imp__sub_820A5FC8
 #define sub_82096050 sub_820A6050  // core:AlignTextureDimensions
 #define __imp__sub_82096050 __imp__sub_820A6050
-#define sub_82096170 sub_820A6170  // core:GetMipTailLevelOffsetCoords
+#define sub_82096170 sub_820A6170  // core:FindTextureSize
 #define __imp__sub_82096170 __imp__sub_820A6170
 #define sub_820964F0 sub_820A64F0  // core:Get2DSurfaceDesc
 #define __imp__sub_820964F0 __imp__sub_820A64F0

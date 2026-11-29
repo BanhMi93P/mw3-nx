@@ -887,6 +887,10 @@ void EndListTiming(VideoState &s, bool last_in_frame) {
   }
 }
 
+void EndListAfterClose(VideoState &s, bool last_in_frame) {
+  gpu_profile::EndListAfterClose(s, last_in_frame);
+}
+
 // banjo-nx (2026-10-20, input latency, banjo_deko3d_latency_trim). Where the GPU is the limit, the render thread used to
 // finish recording a frame long before the GPU could start it (the frame waited in the queue behind the one the GPU
 // was running: about the GPU's frame time less the recording time, 30 ms and more in the heaviest scenes), and the game
@@ -1044,6 +1048,7 @@ void SubmitAndWaitLocked(VideoState &s) {
   banjo::renut_gpu::record::Drain();  // banjo-nx (banjo_renut_record_worker): played on the real list first
   plume::RenderCommandList *current = SlotList(s, cur);
   current->end();
+  EndListAfterClose(s, false);
   PublishAll(s, cur);  // banjo-nx: banjo_renut_upload_cached (and the cleaner's ranges, 2026-10-19)
   // banjo-nx (2026-10-19, banjo_deko3d_kick_submit): the list ended at the last kick first.
   const plume::RenderCommandList *lists[] = {s.pending_list ? s.pending_list : current, current};
@@ -1069,7 +1074,7 @@ void SubmitAndWaitLocked(VideoState &s) {
 void SubmitAndAdvance(VideoState &s, plume::RenderCommandSemaphore *wait,
                       plume::RenderCommandSemaphore *signal) {
   const uint32_t cur = s.frame;
-  if (s.list_open && StageSubmitOn(s)) {
+  if (s.list_open && StageSubmitOn(s) && !gpu_profile::FrameDiagActive()) {
     // banjo-nx (2026-11-21, item 5): the stage ends and submits the frame after its last commands; the render thread
     // hands the ring's ranges to the cleaner (the stage waits for them) and goes on.
     FinishRecordingLocked(s);
@@ -1102,6 +1107,7 @@ void SubmitAndAdvance(VideoState &s, plume::RenderCommandSemaphore *wait,
     banjo::renut_gpu::record::Drain();  // banjo-nx (banjo_renut_record_worker)
     plume::RenderCommandList *current = SlotList(s, cur);
     current->end();
+    EndListAfterClose(s, true);
     s.list_open = false;
     s.command_list = nullptr;
     PublishAll(s, cur);  // banjo-nx: banjo_renut_upload_cached (and the cleaner's ranges, 2026-10-19)
@@ -1392,6 +1398,7 @@ void Video::KickLocked() {
   banjo::renut_gpu::record::Drain();
   plume::RenderCommandList *current = detail::SlotList(s, cur);
   current->end();
+  detail::EndListAfterClose(s, false);
   s.pending_list = current;
   s.pending_ticket = detail::UseRingCleaner() ? ticket : 0;
   ++s.kick_lists_used[cur];

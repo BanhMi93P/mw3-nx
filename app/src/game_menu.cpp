@@ -1,6 +1,8 @@
 // blur-nx (2026-11-18): the game menu (game_menu.h).
 #include "game_menu.h"
 
+#include "renut_engine/gpu/backend/gpu_profile.h"
+
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
@@ -362,6 +364,9 @@ Choice Q(std::string label, std::string raw) {  // a string key: quoted in the f
   std::string toml = "\"" + raw + "\"";
   return {std::move(label), std::move(raw), std::move(toml)};
 }
+constexpr const char* kResetKey = "#reset";
+constexpr const char* kFrameDiagKey = "__capture_frame_diag__";
+
 std::vector<Choice> OnOff() { return {C("On", "true", "true"), C("Off", "false", "false")}; }
 
 std::vector<Setting> MakeSettings(const std::string& file) {
@@ -448,6 +453,16 @@ std::vector<Setting> MakeSettings(const std::string& file) {
   }
   if (g_game_rows)  // banjo-nx (2026-11-19): the game's own rows (game_menu.h)
     g_game_rows(s, g_lang, file);
+  {
+    Setting diag;
+    diag.label = "Capture Frame Diag";
+    diag.key = kFrameDiagKey;
+    diag.choices = {C("Press to capture", "", "")};
+    diag.help = "Capture one frame's GPU timestamps, deko3d counters & command trace, and draw log to "
+                "logs/frame_diag_<time>.log.";
+    diag.always_in_file = false;
+    s.push_back(std::move(diag));
+  }
   return s;
 }
 
@@ -476,7 +491,6 @@ const XboxButton kXboxButtons[] = {
     {nullptr, C_DPAD_LEFT, "left", "LEFT", "LEFT"},
     {nullptr, C_DPAD_RIGHT, "right", "RIGHT", "RIGHT"},
 };
-constexpr const char* kResetKey = "#reset";
 
 const char* XboxButtonName(const XboxButton& b) { return b.label ? b.label : Tr(b.label_id); }
 
@@ -736,7 +750,7 @@ void GameMenuDialog::LoadValues() {
       controls_[p] = MakeControls(p);
   }
   auto load = [&](Setting& s) {
-    if (s.key == kResetKey)
+    if (s.key == kResetKey || s.key == kFrameDiagKey)
       return;
     // A * setting keeps what was chosen for the next start; the others show what the game runs with now.
     if (loaded_ && (s.restart || s.dirty))
@@ -757,6 +771,10 @@ void GameMenuDialog::LoadValues() {
 }
 
 void GameMenuDialog::Change(Setting& s, int step) {
+  if (s.key == kFrameDiagKey) {
+    renut::gpu::gpu_profile::RequestFrameDiagCapture();
+    return;
+  }
   if (s.key == kResetKey) {
     for (auto& player : controls_)
       if (&player.back() == &s)
@@ -808,7 +826,7 @@ void GameMenuDialog::Apply(Setting& s) {
 void GameMenuDialog::Save() {
   std::vector<FileEdit> edits;
   auto collect = [&](Setting& s) {
-    if (!s.dirty || s.key == kResetKey || s.value < 0)
+    if (!s.dirty || s.key == kResetKey || s.key == kFrameDiagKey || s.value < 0)
       return;
     s.dirty = false;
     FileEdit e;
@@ -906,10 +924,14 @@ void GameMenuDialog::OnDraw(ImGuiIO& io) {
         Setting& s = tab_ == kSettings ? settings_[size_t(row)] : controls_[tab_ - kP1][size_t(row)];
         // Confirm by the layout, as ImGui's own (ApplyEntry): the bottom button with the Xbox layout, else A.
         const ImGuiKey confirm = io.ConfigNavSwapGamepadButtons ? ImGuiKey_GamepadFaceRight : ImGuiKey_GamepadFaceDown;
+        const ImGuiKey alt_action = (s.key == kFrameDiagKey)
+                                        ? (io.ConfigNavSwapGamepadButtons ? ImGuiKey_GamepadFaceDown
+                                                                          : ImGuiKey_GamepadFaceRight)
+                                        : ImGuiKey_None;
         if (Pressed(ImGuiKey_GamepadDpadLeft, ImGuiKey_GamepadLStickLeft, ImGuiKey_LeftArrow))
           Change(s, -1);
         if (Pressed(ImGuiKey_GamepadDpadRight, ImGuiKey_GamepadLStickRight, ImGuiKey_RightArrow) ||
-            Pressed(confirm, ImGuiKey_Enter, ImGuiKey_None, false))
+            Pressed(confirm, ImGuiKey_Enter, alt_action, false))
           Change(s, +1);
       }
     }
@@ -1068,11 +1090,12 @@ void GameMenuDialog::DrawSettingsRows(std::vector<Setting>& rows, bool controls,
     const ImVec2 p = ImGui::GetCursorScreenPos();
     ImGui::PushID(int(i));
     ImGui::InvisibleButton("##row", ImVec2(width, row_height_));
+    const bool action = s.key == kResetKey || s.key == kFrameDiagKey;
     if (ImGui::IsItemClicked() && state_ == State::kOpen) {
       const float mx = ImGui::GetIO().MousePos.x - p.x;
-      if (s.key != kResetKey && mx >= value_x && mx < value_x + arrow_w)
+      if (!action && mx >= value_x && mx < value_x + arrow_w)
         Change(s, -1);
-      else if (mx >= value_x + value_w - arrow_w || (sel && mx >= value_x) || s.key == kResetKey)
+      else if (mx >= value_x + value_w - arrow_w || (sel && mx >= value_x) || action)
         Change(s, +1);
       selected = int(i);
     }
@@ -1103,6 +1126,9 @@ void GameMenuDialog::DrawSettingsRows(std::vector<Setting>& rows, bool controls,
     std::string value;
     if (s.key == kResetKey) {
       value = s.choices[0].label;
+    } else if (s.key == kFrameDiagKey) {
+      const std::string st = renut::gpu::gpu_profile::FrameDiagStatus();
+      value = st.empty() ? s.choices[0].label : st;
     } else if (s.value < 0) {
       value = s.custom;
     } else if (controls && s.value == 0) {
@@ -1117,7 +1143,7 @@ void GameMenuDialog::DrawSettingsRows(std::vector<Setting>& rows, bool controls,
     const ImVec2 vs = ImGui::CalcTextSize(value.c_str());
     const float vx = p.x + value_x + (value_w - vs.x) * 0.5f;
     dl->AddText(ImVec2(vx, ty), U32(warn ? kWarn : pending ? kPending : (sel ? kAccent : kText)), value.c_str());
-    if (sel && s.key != kResetKey) {
+    if (sel && s.key != kResetKey && s.key != kFrameDiagKey) {
       const float cy = p.y + row_height_ * 0.5f, h = font * 0.32f;
       const float lx = p.x + value_x + arrow_w * 0.35f, rx = p.x + value_x + value_w - arrow_w * 0.35f;
       dl->AddTriangleFilled(ImVec2(lx, cy), ImVec2(lx + h * 1.3f, cy - h), ImVec2(lx + h * 1.3f, cy + h), U32(kAccent));

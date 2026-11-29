@@ -178,6 +178,27 @@ std::string ThreadCpuUsage() {
   return out;
 }
 
+ProcessCpuUsage QueryProcessCpuUsage() {
+  ProcessCpuUsage u{};
+#if REX_PLATFORM_SWITCH
+  static std::mutex s_cpu_mutex;
+  static uint64_t s_last_sys = 0;
+  static uint64_t s_last_cpu = 0;
+  std::lock_guard<std::mutex> lock(s_cpu_mutex);
+  uint64_t now_tick = 0;
+  __asm__ __volatile__("mrs %x0, cntpct_el0" : "=r"(now_tick));
+  const uint64_t cur_ticks = os::switch_cpu_profiler::TotalThreadTicks();
+  if (s_last_sys != 0 && now_tick > s_last_sys && cur_ticks >= s_last_cpu) {
+    u.valid = true;
+    u.pct_one_core = double(cur_ticks - s_last_cpu) * 100.0 / double(now_tick - s_last_sys);
+    u.pct_four_cores = u.pct_one_core / 4.0;
+  }
+  s_last_sys = now_tick;
+  s_last_cpu = cur_ticks;
+#endif
+  return u;
+}
+
 void Start() {
 #if REX_PLATFORM_SWITCH
   os::switch_cpu_profiler::SetSlowFrameThreshold(

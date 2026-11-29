@@ -12,7 +12,9 @@
  */
 #pragma once
 
+#include <atomic>
 #include <cstdint>
+#include <string>
 #include <string_view>
 
 namespace renut::gpu {
@@ -32,9 +34,11 @@ std::string_view Name(uint32_t label);
 void CountDraw(VideoState &s, uint32_t label);
 
 // A command list of the frame begins or ends (BeginListTiming,
-// EndListTiming).
+// EndListTiming). EndListAfterClose runs after the real command list's end()
+// so diagnostic stats and trace include the closed list cleanly.
 void BeginList(VideoState &s);
 void EndList(VideoState &s, bool last_in_frame);
+void EndListAfterClose(VideoState &s, bool last_in_frame);
 
 // The slot's frame has finished on the GPU (its fence was waited).
 void Collect(VideoState &s, uint32_t slot);
@@ -43,5 +47,16 @@ void Collect(VideoState &s, uint32_t slot);
 // are worked out only for timed frames (with the per-shader breakdown, one frame in four).
 extern bool g_recording_timed;
 inline bool Timed() { return g_recording_timed; }
+
+// One-shot single-frame GPU & draw/pass/resolve/barrier capture (trigger from GameMenuDialog or mw3_frame_diag_at_s).
+void RequestFrameDiagCapture();
+std::string FrameDiagStatus();
+
+extern std::atomic<bool> g_frame_diag_recording;
+inline bool FrameDiagActive() {
+  return g_frame_diag_recording.load(std::memory_order_relaxed);
+}
+void FrameDiagNoteEvent(std::string_view line);
+uint32_t FrameDiagNextDrawOrdinal();
 
 } // namespace renut::gpu::gpu_profile
