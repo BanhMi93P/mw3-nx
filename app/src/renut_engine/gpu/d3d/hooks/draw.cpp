@@ -51,7 +51,11 @@ namespace {
 constexpr u32 kE_OUTOFMEMORY = 0x8007000Eu;
 // D3DVIEWPORT9 {0, 0, 0xFFFF, 0xFFFF, 0.0, 1.0} in N&B's data (unk_82001744):
 // the whole surface.
+#ifdef MW3_BUILD_MP
+constexpr u32 kFullViewport = 0x820711A4;
+#else
 constexpr u32 kFullViewport = 0x82060274;
+#endif
 // D3DRS_HIZWRITEENABLE's index in the render state table.
 constexpr u32 kRenderStateHiZWriteEnable = 97;
 

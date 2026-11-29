@@ -7,3 +7,20 @@ indirect_calls = []
 "0x823359E0" = { }  # callback built at 0x82335B5C / 0x82335C3C (MP counterpart of SP 0x8230B818)
 "0x8238CE98" = { }  # tail-called from 0x823911D4 (MP counterpart of SP 0x82278880)
 "0x8250C478" = { }  # 4-insn getter tail-called by adjustor thunk 0x8250CAB8 (0x8250CABC)
+
+# Verified vtable-like unowned function targets from pointer_audit on out/renut_mp_image.bin
+"0x820E2018" = { }  # vtable @0x825A11CC
+"0x823850D0" = { }  # vtable @0x8203AC9C
+"0x82502038" = { }  # adjustor thunk @0x8205B608
+"0x82502050" = { }  # adjustor thunk @0x8205B5D8
+"0x82502070" = { }  # adjustor thunk @0x8205CCFC
+"0x82502748" = { }  # adjustor thunk @0x8205B5F0 (SP 0x82475EF0)
+"0x825072A8" = { }  # vtable @0x8205BF1C
+"0x8250CAC8" = { }  # vtable @0x825C6298
+"0x82520798" = { }  # XAudio2 voice vtable @0x8205BF38
+"0x825207E0" = { }  # XAudio2 voice vtable @0x8205BF2C (sub_825210C8 +20; SP 0x82493E40)
+"0x82523B28" = { }  # adjustor thunk @0x8205CCD4
+"0x82523B30" = { }  # adjustor thunk @0x8205CD08 (SP 0x82497118)
+"0x82523B50" = { }  # adjustor thunk @0x8205CD44
+"0x82523B58" = { }  # adjustor thunk @0x8205CCC8
+"0x82523B60" = { }  # adjustor thunk @0x8205CCD8

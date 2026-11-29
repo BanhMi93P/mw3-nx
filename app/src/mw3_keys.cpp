@@ -112,4 +112,12 @@ REXCVAR_DEFINE_STRING(profile, "default", "MW3/Profile",
                       "Configuration profile: 'default' or 'safe' (diagnostic fallback)")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
+REXCVAR_DEFINE_BOOL(mw3_bot_warfare, true, "MW3/Mods",
+                    "Enable Bot Warfare offline MP bots (COD_MW3_MP.nro)")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
+REXCVAR_DEFINE_BOOL(mw3_specops_ally_bot, true, "MW3/Mods",
+                    "Enable Spec Ops 2-tier AI Co-op Partner bot (COD_MW3.nro)")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
 void RenutSaveConfig() {}

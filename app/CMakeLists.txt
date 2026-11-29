@@ -151,17 +151,24 @@ option(BLUR_CARD_VIEWS_ONLY "The generated tree's store cards only for Renut's v
 if(BLUR_CARD_VIEWS_ONLY)
     add_compile_definitions(REX_CARD_VIEWS_ONLY)
 endif()
-include(generated/rexglue.cmake)
-# Port 158 (from fnxf_xiii, its note of 2026-10-26): the function registration (generated/renut_register.cpp, one
+option(MW3_BUILD_MP "Build COD_MW3_MP (default_mp.xex + Bot Warfare)" OFF)
+if(MW3_BUILD_MP)
+    include(cmake/mw3_generated_mp.cmake)
+    set(_mw3_reg_cpp "${CMAKE_CURRENT_SOURCE_DIR}/generated_mp/renut_register.cpp")
+else()
+    include(generated/rexglue.cmake)
+    set(_mw3_reg_cpp "${CMAKE_CURRENT_SOURCE_DIR}/generated/renut_register.cpp")
+endif()
+# Port 158 (from fnxf_xiii, its note of 2026-10-26): the function registration (renut_register.cpp, one
 # function of about 44,000 SetFunction calls, run once at start) without optimisation in the Switch build. GCC's
 # optimisation of it was the build's critical path: 1,171 s of a 1,195 s full Switch build (Katamari, 2026-11-18;
 # fnxf_xiii: 81 minutes at -O2). Appended to the generated sources' options, so it comes after their -O level and
 # wins. Without the precompiled header: GCC does not use a PCH made with optimisation in an -O0 file ("__OPTIMIZE__ not
 # defined"); renut_init.h includes renut_pch.h itself. LTO keeps each function's own level. OFF: as before.
 option(BANJO_REGISTER_O0 "Switch: the function registration file at -O0, without the PCH (build time)" ON)
-if(BANJO_REGISTER_O0 AND REXGLUE_PLATFORM_SWITCH AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/generated/renut_register.cpp")
-    set_property(SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/generated/renut_register.cpp" APPEND PROPERTY COMPILE_OPTIONS -O0)
-    set_property(SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/generated/renut_register.cpp" PROPERTY SKIP_PRECOMPILE_HEADERS ON)
+if(BANJO_REGISTER_O0 AND REXGLUE_PLATFORM_SWITCH AND EXISTS "${_mw3_reg_cpp}")
+    set_property(SOURCE "${_mw3_reg_cpp}" APPEND PROPERTY COMPILE_OPTIONS -O0)
+    set_property(SOURCE "${_mw3_reg_cpp}" PROPERTY SKIP_PRECOMPILE_HEADERS ON)
 endif()
 
 # banjo-nx (from sa2-nx): the optimised codegen. The build re-runs the generator by itself whenever an input in
@@ -185,13 +192,20 @@ endif()
 set_source_files_properties(src/cpu/banjo_enhancements.cpp PROPERTIES
     COMPILE_DEFINITIONS "BANJO_BUILD_FLAVOR=\"${BANJO_BUILD_FLAVOR}\"")
 
-set(RENUT_GAME_NAME "Call of Duty: Modern Warfare 3")
+if(MW3_BUILD_MP)
+    set(RENUT_GAME_NAME "Call of Duty: MW3 Multiplayer")
+    set(_mw3_mode_source src/mw3_botwarfare_mp.cpp)
+else()
+    set(RENUT_GAME_NAME "Call of Duty: Modern Warfare 3")
+    set(_mw3_mode_source src/mw3_specops_bots.cpp)
+endif()
 
 set(RENUT_SOURCES
     src/main.cpp
     src/build_stamp.cpp  # port 193 (TFU-nx's): the build stamp, the first line of every log (cmake/build_stamp.cmake)
     src/mw3_keys.cpp
     src/mw3_hooks.cpp
+    ${_mw3_mode_source}
     src/mw3_startup_overlay.cpp
     src/game_menu.cpp  # blur-nx (2026-11-18): the game menu (A+B+X+Y+L+R on the Switch, F8 on the PC)
     src/blur_small_alloc.cpp  # blur-nx (2026-11-17, #220; port 151): small C++ allocations per thread (Switch; 32 MB)
@@ -307,7 +321,11 @@ rexglue_setup_target(renut GPU_PLUGINS xenos)
 # banjo-nx (2026-10-17): Ryujinx starts NROs without argv[0]; the SDK then takes the NRO's usual place on the SD
 # (sdk/src/core/filesystem_posix.cpp). A console's hbloader always passes the path, so nothing changes there.
 if(REXGLUE_PLATFORM_SWITCH AND TARGET rexcore)
-    target_compile_definitions(rexcore PRIVATE REX_SWITCH_FALLBACK_EXE="/switch/mw3-nx/COD_MW3.nro")
+    if(MW3_BUILD_MP)
+        target_compile_definitions(rexcore PRIVATE REX_SWITCH_FALLBACK_EXE="/switch/mw3-nx/COD_MW3_MP.nro")
+    else()
+        target_compile_definitions(rexcore PRIVATE REX_SWITCH_FALLBACK_EXE="/switch/mw3-nx/COD_MW3.nro")
+    endif()
 endif()
 
 # banjo-nx (2026-10-16): Renut's Direct3D-level renderer as a second renderer, chosen at boot (banjo_renderer = "renut";
@@ -315,6 +333,13 @@ endif()
 option(BANJO_RENUT_RENDERER "Build Renut's native renderer in (banjo_renderer = renut)" ON)
 if(BANJO_RENUT_RENDERER)
     include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/banjo_renut_gpu.cmake")
+endif()
+
+if(MW3_BUILD_MP)
+    target_compile_definitions(renut PRIVATE MW3_BUILD_MP=1)
+    if(TARGET banjo_renut_gpu)
+        target_compile_definitions(banjo_renut_gpu PRIVATE MW3_BUILD_MP=1)
+    endif()
 endif()
 
 # The SDK compiles its own targets with these (sdk/CMakeLists.txt) but they did not reach the app's: without them GCC

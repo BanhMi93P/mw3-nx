@@ -149,13 +149,32 @@ bool HasTitleUpdatePatch(const fs::path& dir, std::error_code& ec) {
     return false;
   }
   ec.clear();
-  if (fs::is_regular_file(dir / "default.xexp", ec) ||
-      fs::is_regular_file(dir / "DEFAULT.XEXP", ec)) {
-    return true;
-  }
-  ec.clear();
+#if defined(MW3_BUILD_MP)
   return fs::is_regular_file(dir / "default_mp.xexp", ec) ||
          fs::is_regular_file(dir / "DEFAULT_MP.XEXP", ec);
+#else
+  return fs::is_regular_file(dir / "default.xexp", ec) ||
+         fs::is_regular_file(dir / "DEFAULT.XEXP", ec);
+#endif
+}
+
+bool ConsumeRelaunchSkipIntroFlag(const fs::path& exe_dir) {
+  std::error_code ec;
+  bool found = false;
+  const fs::path candidates[] = {
+      exe_dir.empty() ? fs::path() : (exe_dir / "relaunch_skip_intro"),
+#if REX_PLATFORM_SWITCH
+      fs::path("/switch/mw3-nx/relaunch_skip_intro"),
+#endif
+  };
+  for (const auto& p : candidates) {
+    if (!p.empty() && fs::exists(p, ec)) {
+      found = true;
+      fs::remove(p, ec);
+    }
+    ec.clear();
+  }
+  return found;
 }
 
 }  // namespace
@@ -175,7 +194,8 @@ void MW3StartupDialog::Stop() {
   }
   installing_tex_.reset();
   intro_tex_.reset();
-  if (stage_ == Stage::kInstalling || stage_ == Stage::kIntro) {
+  if (stage_ == Stage::kInstalling || stage_ == Stage::kMissingUpdate ||
+      stage_ == Stage::kIntro) {
     rex::ui::SetGameInputBlocked(false);
     stage_ = Stage::kDone;
   }
@@ -595,8 +615,38 @@ void MW3StartupDialog::InstallWorker() {
   install_finished_.store(true, std::memory_order_release);
 }
 
+bool MW3StartupDialog::HasValidTitleUpdate() const {
+  std::error_code ec;
+  return HasTitleUpdatePatch(paths_.update_data_root, ec) ||
+         HasTitleUpdatePatch(paths_.game_data_root, ec);
+}
+
+void MW3StartupDialog::EnsureInstallerTexture() {
+  rex::ui::ImmediateDrawer* immediate = immediate_drawer_ ? immediate_drawer_() : nullptr;
+  if (!installing_tex_ && !installing_tex_tried_ && immediate) {
+    installing_tex_tried_ = true;
+    const size_t jpg_len = size_t(g_mw3_installer_jpg_end - g_mw3_installer_jpg_start);
+    if (jpg_len > 0) {
+      int w = 0, h = 0;
+      std::vector<uint8_t> rgba =
+          rex::ui::DecodeImageRGBA(g_mw3_installer_jpg_start, jpg_len, w, h);
+      if (!rgba.empty() && w > 0 && h > 0) {
+        installing_tex_ = immediate->CreateTexture(
+            uint32_t(w), uint32_t(h), rex::ui::ImmediateTextureFilter::kLinear, false, rgba.data());
+      }
+    }
+  }
+}
+
 void MW3StartupDialog::EnterIntroStage() {
-  if (skip_intro_) {
+  ResolveUpdateRootOptional();
+  if (!HasValidTitleUpdate()) {
+    REXLOG_ERROR("[mw3_startup] Missing required TU24 update patch; showing error dialog");
+    stage_ = Stage::kMissingUpdate;
+    return;
+  }
+  const fs::path exe_dir = SanitizePath(rex::filesystem::GetExecutableFolder());
+  if (skip_intro_ || ConsumeRelaunchSkipIntroFlag(exe_dir)) {
     FinishAndResume();
     return;
   }
@@ -656,11 +706,17 @@ void MW3StartupDialog::OnDraw(ImGuiIO& io) {
         installer_thread_.join();
       }
       installing_tex_.reset();
+      installing_tex_tried_ = false;
       EnterIntroStage();
     } else {
       DrawInstalling(io);
       return;
     }
+  }
+
+  if (stage_ == Stage::kMissingUpdate) {
+    DrawMissingUpdate(io);
+    return;
   }
 
   if (stage_ == Stage::kIntro) {
@@ -669,20 +725,7 @@ void MW3StartupDialog::OnDraw(ImGuiIO& io) {
 }
 
 void MW3StartupDialog::DrawInstalling(ImGuiIO& io) {
-  rex::ui::ImmediateDrawer* immediate = immediate_drawer_ ? immediate_drawer_() : nullptr;
-  if (!installing_tex_ && !installing_tex_tried_ && immediate) {
-    installing_tex_tried_ = true;
-    const size_t jpg_len = size_t(g_mw3_installer_jpg_end - g_mw3_installer_jpg_start);
-    if (jpg_len > 0) {
-      int w = 0, h = 0;
-      std::vector<uint8_t> rgba =
-          rex::ui::DecodeImageRGBA(g_mw3_installer_jpg_start, jpg_len, w, h);
-      if (!rgba.empty() && w > 0 && h > 0) {
-        installing_tex_ = immediate->CreateTexture(
-            uint32_t(w), uint32_t(h), rex::ui::ImmediateTextureFilter::kLinear, false, rgba.data());
-      }
-    }
-  }
+  EnsureInstallerTexture();
 
   const float W = io.DisplaySize.x > 0.0f ? io.DisplaySize.x : 1280.0f;
   const float H = io.DisplaySize.y > 0.0f ? io.DisplaySize.y : 720.0f;
@@ -769,6 +812,83 @@ void MW3StartupDialog::DrawInstalling(ImGuiIO& io) {
   }
   ImGui::End();
   ImGui::PopStyleVar(2);
+}
+
+void MW3StartupDialog::DrawMissingUpdate(ImGuiIO& io) {
+  EnsureInstallerTexture();
+
+  const float W = io.DisplaySize.x > 0.0f ? io.DisplaySize.x : 1280.0f;
+  const float H = io.DisplaySize.y > 0.0f ? io.DisplaySize.y : 720.0f;
+  const float scale = H / 720.0f;
+
+  ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
+  ImGui::SetNextWindowSize(ImVec2(W, H), ImGuiCond_Always);
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+  const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
+                                 ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNav |
+                                 ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoBackground;
+  if (ImGui::Begin("##mw3_missing_update", nullptr, flags)) {
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->AddRectFilled(ImVec2(0.0f, 0.0f), ImVec2(W, H), IM_COL32(6, 10, 8, 255));
+    if (installing_tex_) {
+      dl->AddImage(reinterpret_cast<ImTextureID>(installing_tex_.get()), ImVec2(0.0f, 0.0f),
+                   ImVec2(W, H));
+    }
+
+    const float panel_x0 = W * 0.08f;
+    const float panel_x1 = W * 0.92f;
+    const float panel_y0 = H * 0.62f;
+    const float panel_y1 = H * 0.94f;
+    const float pad_x = 26.0f * scale;
+    const float pad_y = 18.0f * scale;
+
+    dl->AddRectFilled(ImVec2(panel_x0, panel_y0), ImVec2(panel_x1, panel_y1),
+                      IM_COL32(18, 8, 8, 232), 12.0f * scale);
+    dl->AddRect(ImVec2(panel_x0, panel_y0), ImVec2(panel_x1, panel_y1),
+                IM_COL32(235, 84, 72, 235), 12.0f * scale, 0, 2.0f * scale);
+
+    ImFont* font = ImGui::GetFont();
+    const float title_sz = 26.0f * scale;
+    const float body_sz = 19.0f * scale;
+    const float hint_sz = 17.0f * scale;
+    const float text_x = panel_x0 + pad_x;
+    const float wrap_w = (panel_x1 - pad_x) - text_x;
+    float y = panel_y0 + pad_y;
+
+    dl->AddText(font, title_sz, ImVec2(text_x, y), IM_COL32(255, 190, 180, 255),
+                "Missing Required Title Update (TU24 / 0.0.24.2)");
+    y += title_sz + 12.0f * scale;
+
+    const char* msg =
+#if defined(MW3_BUILD_MP)
+        "COD_MW3_MP requires TU24 (default_mp.xexp) to run Bot Warfare & DLC.\n"
+#else
+        "COD_MW3 requires TU24 (default.xexp) to run Campaign, Spec Ops & DLC.\n"
+#endif
+        "Copy raw Title Update STFS (tu00000002_00000000) or extracted TU24 files into:\n"
+        "  sdmc:/switch/mw3-nx/Update/";
+    dl->AddText(font, body_sz, ImVec2(text_x, y), IM_COL32(242, 236, 236, 255), msg, nullptr,
+                wrap_w);
+
+    const char* hint = "Press A / B / + or Enter to exit";
+    dl->AddText(font, hint_sz, ImVec2(text_x, panel_y1 - pad_y - hint_sz),
+                IM_COL32(255, 220, 140, 240), hint);
+  }
+  ImGui::End();
+  ImGui::PopStyleVar(2);
+
+  if (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight) ||
+      ImGui::IsKeyPressed(ImGuiKey_GamepadFaceDown) ||
+      ImGui::IsKeyPressed(ImGuiKey_GamepadStart) || ImGui::IsKeyPressed(ImGuiKey_Enter) ||
+      ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+    Stop();
+    if (on_cancel_) {
+      auto cb = std::move(on_cancel_);
+      on_cancel_ = nullptr;
+      cb();
+    }
+  }
 }
 
 void MW3StartupDialog::DrawIntro(ImGuiIO& io) {

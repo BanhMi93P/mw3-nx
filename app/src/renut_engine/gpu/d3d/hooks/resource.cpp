@@ -49,7 +49,11 @@ using namespace renut::gpu;
 // memory of resources N&B's code allocated itself.
 // katamari-nx: Beautiful Katamari's XMemFree is sub_824CAB98 (the hardware-device init frees with
 // `lis r4,0xB1800000; li r3,0; bl` to it where N&B's calls sub_822089F0).
+#ifdef MW3_BUILD_MP
+REX_IMPORT(__imp__sub_82333B60, GameXMemFree, void(u32, u32));
+#else
 REX_IMPORT(__imp__sub_82309998, GameXMemFree, void(u32, u32));
+#endif
 // The kernel's physical memory, as XPhysicalAlloc / XPhysicalFree use it.
 REX_IMPORT(__imp__MmAllocatePhysicalMemoryEx, MmAllocatePhysicalMemoryEx,
            u32(u32, u32, u32, u32, u32, u32));
@@ -128,7 +132,11 @@ void FreePhysical(u32 va) {
 
 // The GPU format table (word_82005200): per D3D format low 6 bits, bits per
 // pixel in the low byte, flags in the high one.
+#ifdef MW3_BUILD_MP
+constexpr u32 kFormatTable = 0x82071120;
+#else
 constexpr u32 kFormatTable = 0x820601F0;
+#endif
 
 u16 FormatTableEntry(u32 format) {
   const auto *table = GuestPtr<const be_u16>(kFormatTable);
@@ -140,7 +148,11 @@ u32 FormatBitsPerPixel(u32 format) {
 }
 
 // The word at 0x82E108A0: set while a depth surface owns the HiZ memory.
+#ifdef MW3_BUILD_MP
+constexpr u32 kHiZOwnerVa = 0x83F80948;
+#else
 constexpr u32 kHiZOwnerVa = 0x842B9A48;
+#endif
 
 u32 LoadU32(u32 va) {
   const auto *p = GuestPtr<const be_u32>(va);

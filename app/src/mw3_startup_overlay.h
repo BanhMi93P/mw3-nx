@@ -36,7 +36,8 @@ class MW3StartupDialog final : public rex::ui::ImGuiDialog {
   void Stop();
 
   bool WantsFrame() const override {
-    return stage_ == Stage::kInstalling || stage_ == Stage::kIntro;
+    return stage_ == Stage::kInstalling || stage_ == Stage::kMissingUpdate ||
+           stage_ == Stage::kIntro;
   }
 
  protected:
@@ -46,6 +47,7 @@ class MW3StartupDialog final : public rex::ui::ImGuiDialog {
   enum class Stage {
     kIdle,
     kInstalling,
+    kMissingUpdate,
     kIntro,
     kDone,
   };
@@ -65,9 +67,12 @@ class MW3StartupDialog final : public rex::ui::ImGuiDialog {
   void InstallWorker();
   void EnterIntroStage();
   void ResolveUpdateRootOptional();
+  bool HasValidTitleUpdate() const;
+  void EnsureInstallerTexture();
   void FinishAndResume();
 
   void DrawInstalling(ImGuiIO& io);
+  void DrawMissingUpdate(ImGuiIO& io);
   void DrawIntro(ImGuiIO& io);
 
   std::function<rex::ui::ImmediateDrawer*()> immediate_drawer_;

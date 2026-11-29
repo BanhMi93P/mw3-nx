@@ -32,6 +32,7 @@
 #include <toml++/toml.hpp>
 
 #include <rex/cvar.h>
+#include <rex/filesystem.h>
 #include <rex/logging.h>
 #include <rex/platform.h>
 #include <rex/platform/env.h>
@@ -580,8 +581,44 @@ void InitLogging(const LogConfig& config) {
   } else if (!config.app_name.empty()) {
     auto log_dir = config.log_dir.empty() ? std::filesystem::current_path() / "logs"
                                           : std::filesystem::path(config.log_dir);
+#ifdef __SWITCH__
+    if (config.log_dir.empty() || log_dir.is_relative()) {
+      auto exe_dir = rex::filesystem::GetExecutableFolder().generic_string();
+      if (exe_dir.rfind("sdmc:", 0) == 0) {
+        exe_dir.erase(0, 5);
+      }
+      if (exe_dir.empty()) {
+        exe_dir = "/switch/mw3-nx";
+      }
+      log_dir = std::filesystem::path(exe_dir) / (config.log_dir.empty() ? "logs" : config.log_dir);
+    }
+#endif
     resolved_path = NextSequentialLogPath(log_dir, config.app_name).string();
   }
+#ifdef __SWITCH__
+  if (!resolved_path.empty()) {
+    if (resolved_path.rfind("sdmc:", 0) == 0) {
+      resolved_path.erase(0, 5);
+    }
+    std::filesystem::path rp(resolved_path);
+    if (rp.is_relative()) {
+      auto exe_dir = rex::filesystem::GetExecutableFolder().generic_string();
+      if (exe_dir.rfind("sdmc:", 0) == 0) {
+        exe_dir.erase(0, 5);
+      }
+      if (exe_dir.empty()) {
+        exe_dir = "/switch/mw3-nx";
+      }
+      rp = std::filesystem::path(exe_dir) / rp;
+      resolved_path = rp.lexically_normal().generic_string();
+    }
+    std::error_code dir_ec;
+    auto parent = std::filesystem::path(resolved_path).parent_path();
+    if (!parent.empty()) {
+      std::filesystem::create_directories(parent, dir_ec);
+    }
+  }
+#endif
   // katamari-nx (2026-11-02, the user: "turn off all logging besides crash logging"): with every level off no file is
   // made (an empty log a run, and the writer thread's buffer). rex_crash.log and the crash hooks' rex_stderr.log are
   // written by the crash handler, not by this logger.

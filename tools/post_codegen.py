@@ -99,6 +99,13 @@ def main():
     gen = args.gen
     image = args.image
     xex = args.xex
+    is_mp_gen = os.path.basename(os.path.abspath(gen)) == 'generated_mp'
+    hook_tomls = list(HOOK_TOMLS)
+    if is_mp_gen:
+        hook_tomls.extend([
+            os.path.join(APP, 'config', 'renut_mp_hooks.toml'),
+            os.path.join(APP, 'config', 'renut_mp_gpu_funcs.toml'),
+        ])
     scratch = os.path.abspath(gen) != os.path.abspath(GEN)  # a copy for measurements: no flavour file
     pch = gen_file(gen, 'pch.h')
     if not os.path.isfile(image):
@@ -144,7 +151,7 @@ def main():
     # blur-nx (2026-11-16, the 15 ms batch, #164 / #165): sync, lwsync and eieio with the PowerPC's orderings (lwsync
     # `dmb ishld` + `dmb ishst`, eieio `dmb ishst` on AArch64; g_rex_guest_fence_full puts the full fence back).
     run(tool('guest_fences.py'), '--gen', gen)
-    run(tool('flush_mode_flow.py'), '--redo', '--gen', gen, '--image', image, '--tomls', *HOOK_TOMLS)
+    run(tool('flush_mode_flow.py'), '--redo', '--gen', gen, '--image', image, '--tomls', *hook_tomls)
     run(tool('vec_byteswap.py'), '--gen', gen)
     run(tool('pch_neon_shuffles.py'), pch)
     run(tool('ro_constants.py'), '--gen', gen, '--image', image, *(['--xex', xex] if os.path.isfile(xex) else []))

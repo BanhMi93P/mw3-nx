@@ -1,0 +1,143 @@
+#!/usr/bin/env python3
+"""Generate app/src/mw3_mp_addr_map.h mapping SP TU24 D3D/CRT/engine addresses to MP TU24.
+
+Parses tools/renut_hook_map_mw3_sp.txt and tools/renut_hook_map_mw3_mp.txt, merges binary-verified
+D3D/engine extras, validates every mapped MP function exists in app/generated_mp/renut_funcs.h,
+and writes app/src/mw3_mp_addr_map.h.
+"""
+import os
+import re
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SP_MAP_PATH = os.path.join(ROOT, "tools", "renut_hook_map_mw3_sp.txt")
+MP_MAP_PATH = os.path.join(ROOT, "tools", "renut_hook_map_mw3_mp.txt")
+MP_FUNCS_H = os.path.join(ROOT, "app", "generated_mp", "renut_funcs.h")
+OUT_H = os.path.join(ROOT, "app", "src", "mw3_mp_addr_map.h")
+
+VERIFIED_EXTRAS = [
+    (0x820A11B8, 0x820B15C0, "D3D_SynchronizeToPresentationInterval"),
+    (0x82095658, 0x820A5658, "D3DDevice_SetRenderTarget thunk"),
+    (0x820A7840, 0x820B7C68, "D3DDevice_SetPredication"),
+    (0x82309998, 0x82333B60, "GameXMemFree"),
+    (0x8229F290, 0x822A17F8, "Com_Error"),
+    (0x82334410, 0x82360158, "Sys_Error"),
+]
+
+
+def parse_hook_map(path):
+    core, rs_set, rs_get, ss_set, ss_get, crt = {}, {}, {}, {}, {}, {}
+    cur = None
+    with open(path, encoding="utf-8") as f:
+        for raw in f:
+            s = raw.split("#")[0].strip()
+            if not s:
+                continue
+            if s.startswith("[") and s.endswith("]"):
+                cur = s[1:-1]
+                continue
+            if cur == "core":
+                parts = s.split()
+                if len(parts) >= 2 and re.match(r"^0x[0-9A-Fa-f]+$", parts[1]):
+                    core[parts[0]] = int(parts[1], 16)
+            elif cur and cur.startswith("render_states_table_get_"):
+                m = re.match(r"RS\[\s*(\d+)\].*get=(0x[0-9A-Fa-f]+)", s)
+                if m:
+                    rs_get[int(m.group(1))] = int(m.group(2), 16)
+            elif cur and cur.startswith("render_states_table_"):
+                m = re.match(r"RS\[\s*(\d+)\].*set=(0x[0-9A-Fa-f]+)\s+get=(0x[0-9A-Fa-f]+)", s)
+                if m:
+                    rs_set[int(m.group(1))] = int(m.group(2), 16)
+                    rs_get[int(m.group(1))] = int(m.group(3), 16)
+            elif cur and cur.startswith("sampler_states_table_get_"):
+                m = re.match(r"SS\[\s*(\d+)\].*get=(0x[0-9A-Fa-f]+)", s)
+                if m:
+                    ss_get[int(m.group(1))] = int(m.group(2), 16)
+            elif cur and cur.startswith("sampler_states_table_"):
+                m = re.match(r"SS\[\s*(\d+)\].*set=(0x[0-9A-Fa-f]+)\s+get=(0x[0-9A-Fa-f]+)", s)
+                if m:
+                    ss_set[int(m.group(1))] = int(m.group(2), 16)
+                    ss_get[int(m.group(1))] = int(m.group(3), 16)
+            elif cur == "crt":
+                m = re.match(r"(\S+)\s*=\s*(0x[0-9A-Fa-f]+)", s)
+                if m:
+                    crt[m.group(1)] = int(m.group(2), 16)
+    return {
+        "core": core,
+        "rs_set": rs_set,
+        "rs_get": rs_get,
+        "ss_set": ss_set,
+        "ss_get": ss_get,
+        "crt": crt,
+    }
+
+
+def main():
+    sp = parse_hook_map(SP_MAP_PATH)
+    mp = parse_hook_map(MP_MAP_PATH)
+
+    if not os.path.isfile(MP_FUNCS_H):
+        sys.exit(f"gen_mw3_mp_addr_map: missing {MP_FUNCS_H}")
+    funcs_text = open(MP_FUNCS_H, encoding="utf-8").read()
+    mp_funcs = {int(m, 16) for m in re.findall(r"sub_([0-9A-Fa-f]{8})", funcs_text)}
+
+    sp_to_mp = {}
+    for sec in ("core", "rs_set", "rs_get", "ss_set", "ss_get", "crt"):
+        for k, sp_va in sp[sec].items():
+            if k not in mp[sec]:
+                sys.exit(f"gen_mw3_mp_addr_map: SP entry {sec}:{k} (0x{sp_va:08X}) missing in MP map")
+            mp_va = mp[sec][k]
+            if sp_va in sp_to_mp and sp_to_mp[sp_va][0] != mp_va:
+                # Ignore stub table slots (RS stubs share one address in SP and another in MP)
+                if sec not in ("rs_set", "rs_get"):
+                    sys.exit(
+                        f"gen_mw3_mp_addr_map: conflict for 0x{sp_va:08X}: "
+                        f"0x{sp_to_mp[sp_va][0]:08X} vs 0x{mp_va:08X}"
+                    )
+                continue
+            sp_to_mp[sp_va] = (mp_va, f"{sec}:{k}")
+
+    for sp_va, mp_va, desc in VERIFIED_EXTRAS:
+        if sp_va in sp_to_mp and sp_to_mp[sp_va][0] != mp_va:
+            sys.exit(
+                f"gen_mw3_mp_addr_map: extra conflict for 0x{sp_va:08X} ({desc}): "
+                f"0x{sp_to_mp[sp_va][0]:08X} vs 0x{mp_va:08X}"
+            )
+        sp_to_mp[sp_va] = (mp_va, desc)
+
+    missing = [(sp_va, mp_va, tag) for sp_va, (mp_va, tag) in sorted(sp_to_mp.items()) if mp_va not in mp_funcs]
+    if missing:
+        for sp_va, mp_va, tag in missing[:20]:
+            print(f"MISSING IN generated_mp/renut_funcs.h: 0x{sp_va:08X} -> 0x{mp_va:08X} ({tag})", file=sys.stderr)
+        sys.exit(f"gen_mw3_mp_addr_map: {len(missing)} mapped MP function(s) absent from renut_funcs.h")
+
+    lines = [
+        "// Auto-generated by tools/gen_mw3_mp_addr_map.py — DO NOT EDIT.",
+        "// Maps SP TU24 (default.xex) D3D/CRT/engine addresses to MP TU24 (default_mp.xex).",
+        "#pragma once",
+        "",
+        "#ifdef MW3_BUILD_MP",
+        "",
+    ]
+    count = 0
+    for sp_va in sorted(sp_to_mp):
+        mp_va, tag = sp_to_mp[sp_va]
+        if sp_va == mp_va:
+            continue
+        sp_sub = f"sub_{sp_va:08X}"
+        mp_sub = f"sub_{mp_va:08X}"
+        lines.append(f"#define {sp_sub} {mp_sub}  // {tag}")
+        lines.append(f"#define __imp__{sp_sub} __imp__{mp_sub}")
+        count += 1
+    lines.extend(["", "#endif  // MW3_BUILD_MP", ""])
+
+    new_text = "\n".join(lines)
+    old_text = open(OUT_H, encoding="utf-8").read() if os.path.isfile(OUT_H) else None
+    if old_text != new_text:
+        with open(OUT_H, "w", encoding="utf-8", newline="\n") as f:
+            f.write(new_text)
+    print(f"gen_mw3_mp_addr_map: wrote {count} SP->MP mappings (verified against {len(mp_funcs)} MP funcs) -> {OUT_H}")
+
+
+if __name__ == "__main__":
+    main()

@@ -32,6 +32,8 @@
 #include <fmt/xchar.h>
 
 #if defined(__SWITCH__)
+#include <algorithm>
+#include <cctype>
 #include <pthread.h>
 #include <unistd.h>
 #include <cstdio>
@@ -51,15 +53,27 @@ REXCVAR_DEFINE_BOOL(xam_relaunch_self, true, "Kernel",
                     "data (relaunch.bin beside the NRO; the homebrew loader's next load) instead of ending");
 
 namespace {
-std::string RelaunchFile() {
+std::string SwitchNroDir() {
 #if defined(__SWITCH__)
-  if (__system_argv && __system_argv[0]) {
+  if (__system_argv && __system_argv[0] && __system_argv[0][0]) {
     std::string path = __system_argv[0];
     const size_t slash = path.find_last_of('/');
-    if (slash != std::string::npos) return path.substr(0, slash + 1) + "relaunch.bin";
+    if (slash != std::string::npos) {
+      return path.substr(0, slash + 1);
+    }
   }
+  return "/switch/mw3-nx/";
+#else
+  return {};
 #endif
+}
+
+std::string RelaunchFile() {
+#if defined(__SWITCH__)
+  return SwitchNroDir() + "relaunch.bin";
+#else
   return "relaunch.bin";
+#endif
 }
 }  // namespace
 
@@ -341,22 +355,55 @@ void XamLoaderLaunchTitle_entry(mapped_string raw_name_ptr, u32 flags) {
                uint32_t(flags), loader_data.launch_data_present ? loader_data.launch_data.size() : 0);
 
 #if defined(__SWITCH__)
-  // Port 205: the title's own executable again (not another XEX, not the dashboard): leave the launch data beside the
-  // NRO, ask the homebrew loader to load the NRO again, and exit now (guest threads still run, so no static
-  // destructors). Every other guest thread is paused first: the loader unmaps this NRO, and a thread still running its
-  // code crashed (sims3-nx's Instruction Abort).
+  // Port 205 + Dual-NRO SP<->MP switching: route default.xex -> COD_MW3.nro, default_mp.xex -> COD_MW3_MP.nro,
+  // or self-relaunch via homebrew loader after pausing every other guest thread.
   const auto* exe = REX_KERNEL_STATE()->GetExecutableModule().get();
-  const bool own = raw_name_ptr && exe &&
-                   rex::string::utf8_find_name_from_guest_path(loader_data.launch_path) ==
-                       rex::string::utf8_find_name_from_guest_path(exe->path());
-  if (own && REXCVAR_GET(xam_relaunch_self) && __system_argv && __system_argv[0] && __system_argv[0][0]) {
+  std::string target_name =
+      raw_name_ptr ? rex::string::utf8_find_name_from_guest_path(loader_data.launch_path) : std::string{};
+  std::transform(target_name.begin(), target_name.end(), target_name.begin(),
+                 [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+  std::string own_name =
+      exe ? rex::string::utf8_find_name_from_guest_path(exe->path()) : std::string{};
+  std::transform(own_name.begin(), own_name.end(), own_name.begin(),
+                 [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+
+  std::string target_nro;
+  if (target_name == "default_mp.xex") {
+    target_nro = SwitchNroDir() + "COD_MW3_MP.nro";
+  } else if (target_name == "default.xex") {
+    target_nro = SwitchNroDir() + "COD_MW3.nro";
+  } else if (!target_name.empty() && target_name == own_name && __system_argv && __system_argv[0] &&
+             __system_argv[0][0]) {
+    target_nro = __system_argv[0];
+  }
+
+  if (!target_nro.empty() && REXCVAR_GET(xam_relaunch_self)) {
+    if (FILE* f = std::fopen(target_nro.c_str(), "rb")) {
+      std::fclose(f);
+    } else if (target_name == own_name && __system_argv && __system_argv[0] && __system_argv[0][0]) {
+      target_nro = __system_argv[0];
+    } else {
+      REXKRNL_WARN("[loader] requested NRO switch to '{}' ({}) but file not found", target_nro,
+                   target_name);
+      target_nro.clear();
+    }
+  } else {
+    target_nro.clear();
+  }
+
+  if (!target_nro.empty()) {
     if (FILE* f = std::fopen(RelaunchFile().c_str(), "wb")) {
       if (loader_data.launch_data_present && !loader_data.launch_data.empty()) {
         std::fwrite(loader_data.launch_data.data(), 1, loader_data.launch_data.size(), f);
       }
       std::fclose(f);
     }
-    envSetNextLoad(__system_argv[0], __system_argv[0]);
+    const std::string skip_flag = SwitchNroDir() + "relaunch_skip_intro";
+    if (FILE* f = std::fopen(skip_flag.c_str(), "wb")) {
+      std::fputc('1', f);
+      std::fclose(f);
+    }
+    envSetNextLoad(target_nro.c_str(), target_nro.c_str());
     const RexSwitchHandle self = RexSwitchHandleFor(pthread_self());
     auto threads = REX_KERNEL_OBJECTS()->GetObjectsByType<rex::system::XThread>();
     uint32_t paused = 0;
@@ -367,7 +414,7 @@ void XamLoaderLaunchTitle_entry(mapped_string raw_name_ptr, u32 flags) {
       if (handle == REX_SWITCH_INVALID_HANDLE || handle == self) continue;
       if (svcSetThreadActivity(handle, 1) == 0) ++paused;
     }
-    REXKRNL_INFO("[loader] paused {} threads, loading the NRO again", paused);
+    REXKRNL_INFO("[loader] paused {} threads, switching NRO -> {}", paused, target_nro);
     rex::FlushLogging();
     _exit(0);
   }

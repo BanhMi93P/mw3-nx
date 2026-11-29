@@ -729,8 +729,13 @@ constexpr SamplerStateFn kSamplerStateFns[kSamplerStates] = {
 };
 
 // N&B's state tables: {getter, setter, default} per state.
+#ifdef MW3_BUILD_MP
+constexpr u32 kRenderStateTable = 0x825C8F08;
+constexpr u32 kSamplerStateTable = 0x825C93C8;
+#else
 constexpr u32 kRenderStateTable = 0x8252E818;
 constexpr u32 kSamplerStateTable = 0x8252ECD8;
+#endif
 constexpr u32 kTextureSamplers = 26;
 
 u32 TableWord(u32 table, u32 index, u32 field) {
@@ -1370,7 +1375,11 @@ namespace {
 
 // Per D3DFORMAT (low 6 bits) its format description; 0xF00 marks a float
 // depth format (word_82005200).
+#ifdef MW3_BUILD_MP
+constexpr u32 kFormatTable = 0x82071120;
+#else
 constexpr u32 kFormatTable = 0x820601F0;
+#endif
 // The register packets between RB_COPY_CONTROL and RB_COPY_DEST_INFO.
 constexpr u32 kCopyControl = 0x2A18;
 constexpr u32 kCopyDestInfo = 0x2A24;

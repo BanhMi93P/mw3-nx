@@ -32,5 +32,7 @@ non_argument_as_local = false
 project_name = "renut"
 file_path = "../out/tu24_xex/default_mp.xex"
 out_directory_path = "generated_mp"
+setjmp_address = 0x8255A310
+longjmp_address = 0x8255B0B0
 
 [functions]

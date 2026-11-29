@@ -12,6 +12,8 @@
 #include <rex/hook.h>
 #include <rex/ppc.h>
 
+#include "mw3_mp_addr_map.h"
+
 namespace banjo::renut_gpu {
 
 // banjo_renderer == "renut", read once (the choice holds for the session). banjo-nx (2026-10-19): inline, a byte load
@@ -35,20 +37,20 @@ inline bool Active() {
 #endif
 // katamari-nx: a hook tools/renut_hook_remap_katamari.py could not place in this game (no counterpart in XDK 2.0.5632,
 // or not proven): the handler compiles, nothing is registered.
-#define BANJO_RENUT_UNHOOKED_HOOK(subroutine, function) \
+#define BANJO_RENUT_UNHOOKED_HOOK_I(subroutine, function) \
   [[maybe_unused]] static constexpr auto banjo_renut_unhooked_##subroutine = &function;
+#define BANJO_RENUT_UNHOOKED_HOOK(subroutine, function) BANJO_RENUT_UNHOOKED_HOOK_I(subroutine, function)
 #define BANJO_RENUT_UNHOOKED_HOOK_SHARED(subroutine, function) BANJO_RENUT_UNHOOKED_HOOK(subroutine, function)
-#define BANJO_RENUT_UNHOOKED_HOOK_RAW(subroutine) \
+#define BANJO_RENUT_UNHOOKED_HOOK_RAW_I(subroutine) \
   [[maybe_unused]] static void banjo_renut_raw_##subroutine([[maybe_unused]] PPCContext& __restrict ctx, uint8_t* base)
+#define BANJO_RENUT_UNHOOKED_HOOK_RAW(subroutine) BANJO_RENUT_UNHOOKED_HOOK_RAW_I(subroutine)
 #define BANJO_RENUT_UNHOOKED_HOOK_RAW_SHARED(subroutine) BANJO_RENUT_UNHOOKED_HOOK_RAW(subroutine)
 #if !KATAMARI_RENUT_HOOKS
-#define BANJO_RENUT_HOOK(subroutine, function) \
-  [[maybe_unused]] static constexpr auto banjo_renut_unhooked_##subroutine = &function;
-#define BANJO_RENUT_HOOK_RAW(subroutine) \
-  [[maybe_unused]] static void banjo_renut_raw_##subroutine([[maybe_unused]] PPCContext& __restrict ctx, uint8_t* base)
+#define BANJO_RENUT_HOOK(subroutine, function) BANJO_RENUT_UNHOOKED_HOOK(subroutine, function)
+#define BANJO_RENUT_HOOK_RAW(subroutine) BANJO_RENUT_UNHOOKED_HOOK_RAW(subroutine)
 #else
-// Renut's hook at an address banjo-nx does not hook.
-#define BANJO_RENUT_HOOK(subroutine, function)                                         \
+// Renut's hook at an address banjo-nx does not hook (1-level indirection lets MW3_BUILD_MP remap sub_X before ##).
+#define BANJO_RENUT_HOOK_I(subroutine, function)                                       \
   REX_EXTERN(__imp__##subroutine);                                                     \
   extern "C" REX_FUNC(subroutine) {                                                    \
     if (::banjo::renut_gpu::Active()) {                                                \
@@ -57,15 +59,17 @@ inline bool Active() {
     }                                                                                  \
     __imp__##subroutine(ctx, base);                                                    \
   }
+#define BANJO_RENUT_HOOK(subroutine, function) BANJO_RENUT_HOOK_I(subroutine, function)
 
 // Renut's hook at an address banjo-nx hooks too: its side only, for banjo-nx's hook to call.
-#define BANJO_RENUT_HOOK_SHARED(subroutine, function)                                  \
+#define BANJO_RENUT_HOOK_SHARED_I(subroutine, function)                                \
   extern "C" void renut_native_##subroutine(PPCContext& ctx, uint8_t* base) {          \
     ::rex::ppc::HostToGuestFunction<function>(ctx, base);                              \
   }
+#define BANJO_RENUT_HOOK_SHARED(subroutine, function) BANJO_RENUT_HOOK_SHARED_I(subroutine, function)
 
 // Renut's raw hooks (the body follows the macro, as after REX_HOOK_RAW).
-#define BANJO_RENUT_HOOK_RAW(subroutine)                                               \
+#define BANJO_RENUT_HOOK_RAW_I(subroutine)                                             \
   REX_EXTERN(__imp__##subroutine);                                                     \
   static void banjo_renut_raw_##subroutine(PPCContext& ctx, uint8_t* base);            \
   extern "C" REX_FUNC(subroutine) {                                                    \
@@ -76,20 +80,24 @@ inline bool Active() {
     __imp__##subroutine(ctx, base);                                                    \
   }                                                                                    \
   static void banjo_renut_raw_##subroutine([[maybe_unused]] PPCContext& __restrict ctx, uint8_t* base)
+#define BANJO_RENUT_HOOK_RAW(subroutine) BANJO_RENUT_HOOK_RAW_I(subroutine)
 #endif  // KATAMARI_RENUT_HOOKS
 
-#define BANJO_RENUT_HOOK_RAW_SHARED(subroutine) \
+#define BANJO_RENUT_HOOK_RAW_SHARED_I(subroutine) \
   extern "C" void renut_native_##subroutine([[maybe_unused]] PPCContext& __restrict ctx, uint8_t* base)
+#define BANJO_RENUT_HOOK_RAW_SHARED(subroutine) BANJO_RENUT_HOOK_RAW_SHARED_I(subroutine)
 
 // For banjo-nx's own renderer hooks, first thing in their body: with Renut's renderer chosen, Renut's side at a shared
 // address (BANJO_RENUT_YIELD_SHARED) or the game's original (BANJO_RENUT_YIELD), and nothing of banjo-nx's renderer.
-#define BANJO_RENUT_YIELD_SHARED(subroutine)                                           \
+#define BANJO_RENUT_YIELD_SHARED_I(subroutine)                                         \
   if (::banjo::renut_gpu::Active()) {                                                  \
     renut_native_##subroutine(ctx, base);                                              \
     return;                                                                            \
   }
-#define BANJO_RENUT_YIELD(subroutine)                                                  \
+#define BANJO_RENUT_YIELD_SHARED(subroutine) BANJO_RENUT_YIELD_SHARED_I(subroutine)
+#define BANJO_RENUT_YIELD_I(subroutine)                                                \
   if (::banjo::renut_gpu::Active()) {                                                  \
     __imp__##subroutine(ctx, base);                                                    \
     return;                                                                            \
   }
+#define BANJO_RENUT_YIELD(subroutine) BANJO_RENUT_YIELD_I(subroutine)

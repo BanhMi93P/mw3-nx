@@ -65,7 +65,15 @@ def code_address_re(gen):
 def hooked(gen=GEN):
     names = set()
     addr_re = code_address_re(gen)  # port 144
-    for root in SOURCES:
+    sources = list(SOURCES)
+    if os.path.basename(os.path.abspath(gen)) == 'generated_mp':
+        sources.extend([
+            os.path.join(APP, 'config', 'renut_mp_hooks.toml'),
+            os.path.join(APP, 'config', 'renut_mp_gpu_funcs.toml'),
+            os.path.join(APP, 'renut_mp_config.toml'),
+            os.path.join(APP, 'renut_mp_manifest.toml'),
+        ])
+    for root in sources:
         if os.path.isfile(root):
             paths = [root]
         else:
