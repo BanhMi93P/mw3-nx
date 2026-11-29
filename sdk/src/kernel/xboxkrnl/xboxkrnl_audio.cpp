@@ -19,10 +19,17 @@
 #include <rex/logging.h>
 #include <rex/hook.h>
 #include <rex/types.h>
+#include <rex/platform.h>
 #include <rex/runtime.h>
 #include <rex/system/kernel_state.h>
+#include <rex/system/xthread.h>
 #include <rex/system/xtypes.h>
 #include <rex/sys_counters.h>
+
+#if REX_PLATFORM_SWITCH
+extern "C" bool RexSwitchMoveCurrentThreadToSystemCore(int priority);
+extern "C" int RexSwitchSystemCoreMixerPriority(void);
+#endif
 
 #include <algorithm>
 #include <chrono>
@@ -266,6 +273,22 @@ u32 XAudioUnregisterRenderDriverClient_entry(mapped_void driver_ptr) {
 
 u32 XAudioSubmitRenderDriverFrame_entry(mapped_void driver_ptr, mapped_void samples_ptr) {
   assert_true((driver_ptr.guest_address() & 0xFFFF0000) == 0x41550000);
+
+#if REX_PLATFORM_SWITCH
+  static thread_local bool s_mixer_moved = false;
+  if (!s_mixer_moved) {
+    s_mixer_moved = true;
+    auto* cur_thread = rex::system::XThread::GetCurrentThread();
+    // Only promote the guest XAudio2 mixer thread (e.g. MW3's XThread*); never demote Audio Worker (0x2B).
+    if (cur_thread && cur_thread->name().rfind("Audio Worker", 0) != 0) {
+      const int prio = RexSwitchSystemCoreMixerPriority();
+      if (RexSwitchMoveCurrentThreadToSystemCore(prio)) {
+        REXKRNL_INFO("XAudioSubmitRenderDriverFrame: moved '{}' to system core (prio 0x{:X})",
+                     cur_thread->name(), prio);
+      }
+    }
+  }
+#endif
 
   static uint32_t submit_krnl_count = 0;
   if (submit_krnl_count < 10) {

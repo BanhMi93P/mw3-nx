@@ -38,18 +38,17 @@ class AddressEventCore {
   // Under the owner's mutex: a Set. Returns the threads to wake once the mutex is released (0, 1, or -1 for all).
   int32_t SetLocked(bool manual_reset, bool& signal) {
     int32_t wake = 0;
-    const uint32_t blocked = blocked_.load(std::memory_order_relaxed);
     if (manual_reset) {
-      __atomic_store_n(&signal, true, __ATOMIC_SEQ_CST);
-      if (blocked > grants_) {
-        grants_ = blocked;
+      signal = true;
+      if (blocked_ > grants_) {
+        grants_ = blocked_;
         wake = -1;
       }
-    } else if (blocked > grants_) {
+    } else if (blocked_ > grants_) {
       ++grants_;  // released directly: the event stays unsignalled
       wake = 1;
     } else {
-      __atomic_store_n(&signal, true, __ATOMIC_SEQ_CST);
+      signal = true;
     }
     if (wake) gen_.fetch_add(1, std::memory_order_relaxed);
     return wake;
@@ -57,7 +56,7 @@ class AddressEventCore {
 
   // Under the owner's mutex: an alertable waiter's callback was queued. Every blocked thread re-checks.
   int32_t InterruptLocked() {
-    if (!blocked_.load(std::memory_order_relaxed)) return 0;
+    if (!blocked_) return 0;
     gen_.fetch_add(1, std::memory_order_relaxed);
     return -1;
   }
@@ -70,7 +69,7 @@ class AddressEventCore {
   template <typename Lock, typename Clock = std::chrono::steady_clock>
   AddressWaitResult Block(Lock& lock, const bool& signal, const std::atomic<bool>* interrupt, bool infinite,
                           typename Clock::time_point deadline, int64_t safety_ns) {
-    blocked_.fetch_add(1, std::memory_order_seq_cst);
+    ++blocked_;
     for (;;) {
       const uint32_t seen = gen_.load(std::memory_order_relaxed);
       lock.unlock();
@@ -85,29 +84,28 @@ class AddressEventCore {
       lock.lock();
       if (grants_) {
         --grants_;
-        blocked_.fetch_sub(1, std::memory_order_release);
+        --blocked_;
         if (!woken && gen_.load(std::memory_order_relaxed) == seen) NoteSafety();
         return AddressWaitResult::kGranted;
       }
-      if (__atomic_load_n(&signal, __ATOMIC_RELAXED)) {
-        blocked_.fetch_sub(1, std::memory_order_release);
+      if (signal) {
+        --blocked_;
         if (!woken && gen_.load(std::memory_order_relaxed) == seen) NoteSafety();
         return AddressWaitResult::kSignaled;
       }
       if (interrupt && interrupt->load(std::memory_order_acquire)) {
-        blocked_.fetch_sub(1, std::memory_order_release);
+        --blocked_;
         return AddressWaitResult::kInterrupted;
       }
       if (!infinite && Clock::now() >= deadline) {
-        blocked_.fetch_sub(1, std::memory_order_release);
+        --blocked_;
         return AddressWaitResult::kTimeout;
       }
     }
   }
 
   // For tests and the profiler: under the owner's mutex.
-  uint32_t blocked_locked() const { return blocked_.load(std::memory_order_relaxed); }
-  uint32_t blocked_acquire() const noexcept { return blocked_.load(std::memory_order_acquire); }
+  uint32_t blocked_locked() const { return blocked_; }
   uint32_t grants_locked() const { return grants_; }
   static uint64_t safety_releases() { return safety_releases_.load(std::memory_order_relaxed); }
 
@@ -115,7 +113,7 @@ class AddressEventCore {
   static void NoteSafety() { safety_releases_.fetch_add(1, std::memory_order_relaxed); }
 
   std::atomic<uint32_t> gen_{0};  // the address the blocked threads sleep on; changed under the owner's mutex
-  std::atomic<uint32_t> blocked_{0};  // threads inside Block
+  uint32_t blocked_ = 0;          // threads inside Block
   uint32_t grants_ = 0;           // of those, released by a Set and not yet run (always <= blocked_)
   static inline std::atomic<uint64_t> safety_releases_{0};
 };

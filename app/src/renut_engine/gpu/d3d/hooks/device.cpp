@@ -745,7 +745,29 @@ u32 IsFencePending_hook(u32 fence) {
   if (fence ==
       *reinterpret_cast<const be_u32 *>(bytes + d3d::kDeviceOffsetFenceTag))
     KickOff_hook(device_va);
-  return FencePending(bytes, fence) ? 1 : 0;
+  const bool pending = FencePending(bytes, fence);
+  static thread_local u32 s_last_pending_fence = 0;
+  static thread_local u32 s_same_pending_count = 0;
+  if (!pending) {
+    s_last_pending_fence = 0;
+    s_same_pending_count = 0;
+    return 0;
+  }
+  if (fence == s_last_pending_fence) {
+    if (++s_same_pending_count >= 16) {
+      s_same_pending_count = 0;
+      render_thread::WaitForFenceProgress(std::chrono::milliseconds(1));
+      RunReadyCallbacks();
+      if (!FencePending(bytes, fence)) {
+        s_last_pending_fence = 0;
+        return 0;
+      }
+    }
+  } else {
+    s_last_pending_fence = fence;
+    s_same_pending_count = 1;
+  }
+  return 1;
 }
 
 // BOOL CBlocker::Check() [0x82634740]: one poll of a D3D wait for the GPU
