@@ -12,7 +12,9 @@
 #pragma once
 
 #include <memory>
+#include <mutex>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -220,7 +222,33 @@ class UserProfile {
   UserProfile();
 
   uint64_t xuid() const { return xuid_; }
-  std::string name() const { return name_; }
+  std::string name() const {
+    std::lock_guard<std::mutex> lock(name_mutex_);
+    return name_;
+  }
+  static std::string SanitizeName(std::string_view raw) {
+    std::string out;
+    out.reserve(15);
+    for (unsigned char c : raw) {
+      if (c < 0x20 || c > 0x7E || c == '"' || c == '\\' || c == ';')
+        continue;
+      out.push_back(static_cast<char>(c));
+      if (out.size() >= 15)
+        break;
+    }
+    while (!out.empty() && out.front() == ' ')
+      out.erase(out.begin());
+    while (!out.empty() && out.back() == ' ')
+      out.pop_back();
+    if (out.empty())
+      return "User";
+    return out;
+  }
+  void set_name(std::string_view new_name) {
+    std::string clean = SanitizeName(new_name);
+    std::lock_guard<std::mutex> lock(name_mutex_);
+    name_ = std::move(clean);
+  }
   uint32_t signin_state() const { return 1; }
   uint32_t type() const { return 1 | 2; /* local | online profile? */ }
 
@@ -231,6 +259,7 @@ class UserProfile {
 
  private:
   uint64_t xuid_;
+  mutable std::mutex name_mutex_;
   std::string name_;
   std::vector<std::unique_ptr<Setting>> setting_list_;
   std::unordered_map<uint32_t, Setting*> settings_;

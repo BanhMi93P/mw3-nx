@@ -97,6 +97,10 @@ class GameMenuDialog : public rex::ui::ImGuiDialog {
   void DrawSettingsRows(std::vector<Setting>& rows, bool controls, int player);
   void DrawAchievements();
   void DrawFooter(float height);
+  void OpenUsernameOsk(const std::string& current);
+  void CommitUsernameOsk();
+  void DrawUsernameOsk(ImGuiIO& io, bool accept_input, float scale, bool has_font,
+                       float win_x, float win_y, float win_w, float win_h);
   float FooterHeight(float width) const;
   float FooterKeysHeight() const;  // the footer with the buttons' line alone (the Achievements tab)
 
@@ -113,6 +117,11 @@ class GameMenuDialog : public rex::ui::ImGuiDialog {
   std::vector<Setting> controls_[4];
   bool loaded_ = false;
   float row_height_ = 0.0f;
+  bool osk_open_ = false;
+  std::string osk_buf_;
+  int osk_row_ = 1;
+  int osk_col_ = 0;
+  bool osk_shift_ = true;
 };
 
 // banjo-nx (2026-11-19, the user: "the menu ... to have all the current items in the toml exposed to the user from

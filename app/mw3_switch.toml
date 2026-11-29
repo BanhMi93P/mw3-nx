@@ -40,7 +40,9 @@ banjo_cpu_profiler = false
 switch_profile_stacks = false
 banjo_stall_watch_seconds = 0
 switch_perf_count_calls = false
+mw3_username = "User"
 mw3_bot_warfare = true
+mw3_bot_count = 11
 mw3_specops_ally_bot = true
 
 [input_p1]

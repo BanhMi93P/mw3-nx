@@ -112,6 +112,9 @@ REXCVAR_DEFINE_STRING(profile, "default", "MW3/Profile",
                       "Configuration profile: 'default' or 'safe' (diagnostic fallback)")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
+REXCVAR_DEFINE_STRING(mw3_username, "User", "MW3/Profile",
+                      "Player gamertag shown in Multiplayer and Spec Ops (1-15 ASCII chars)");
+
 REXCVAR_DEFINE_BOOL(mw3_bot_warfare, true, "MW3/Mods",
                     "Enable Bot Warfare offline MP bots (COD_MW3_MP.nro)")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
@@ -121,7 +124,7 @@ REXCVAR_DEFINE_INT32(
     "Auto-fill bot count for MP Bot Warfare (0 = manual via D-Pad Down menu, default 11 for 6v6)");
 
 REXCVAR_DEFINE_BOOL(mw3_specops_ally_bot, true, "MW3/Mods",
-                    "Enable Spec Ops 2-tier AI Co-op Partner bot (COD_MW3.nro)")
+                    "Load optional external .gscbin mods from mods/specops_bots/ in COD_MW3.nro")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
 void RenutSaveConfig() {}

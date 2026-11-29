@@ -7,6 +7,7 @@
 #include <rex/filesystem.h>
 #include <rex/platform.h>
 #include <rex/rex_app.h>
+#include <rex/system/kernel_state.h>
 #if !REX_PLATFORM_SWITCH
 #include "renut_engine/overlays/mnk_controls_dialog.h"
 #include "renut_engine/overlays/path_setup_wizard.h"
@@ -64,6 +65,7 @@ REXCVAR_DECLARE(
 #endif
 REXCVAR_DECLARE(bool, banjo_gpu_zcull_greater);
 REXCVAR_DECLARE(std::string, profile);
+REXCVAR_DECLARE(std::string, mw3_username);
 #if REX_PLATFORM_SWITCH
 extern "C" {
 void RexSwitchApmRequestGpuMhz(int mhz); // sdk/src/ui/switch_apm.cpp
@@ -150,6 +152,18 @@ public:
     blur::SetGameMenuRows(
         [](std::vector<blur::GameMenuDialog::Setting> &settings,
            int /*language_row*/, const std::string & /*file*/) {
+          blur::GameMenuDialog::Setting player_name;
+          player_name.label = "Player Name (Username)";
+          player_name.key = "mw3_username";
+          player_name.help = "Player gamertag shown in Multiplayer & Spec Ops "
+                             "(press A or tap to edit; saves to COD_MW3.toml; "
+                             "applies on next lobby/match or restart).";
+          player_name.restart = false;
+          player_name.always_in_file = true;
+          player_name.value = -1;
+          player_name.custom = "User";
+          settings.push_back(std::move(player_name));
+
           blur::GameMenuDialog::Setting bot_warfare;
           bot_warfare.label = "MP Bot Warfare (Offline Bots)";
           bot_warfare.key = "mw3_bot_warfare";
@@ -177,10 +191,11 @@ public:
           settings.push_back(std::move(bot_count));
 
           blur::GameMenuDialog::Setting specops_bot;
-          specops_bot.label = "Spec Ops Co-op Partner Bot";
+          specops_bot.label = "Spec Ops Custom GSC Mods";
           specops_bot.key = "mw3_specops_ally_bot";
-          specops_bot.help = "Enable offline Spec Ops AI Co-op Partner bot in "
-                             "COD_MW3.nro (restart to apply).";
+          specops_bot.help = "Load optional external .gscbin mods from "
+                             "mods/specops_bots/ in COD_MW3.nro (no bundled Spec Ops "
+                             "bots; use COD_MW3_MP.nro System Link for Bot Warfare).";
           specops_bot.restart = true;
           specops_bot.choices = {{"On", "true", "true"},
                                  {"Off", "false", "false"}};
@@ -334,6 +349,12 @@ public:
         "[build] {}",
         RexAppBuildStamp()); // port 193 (TFU-nx's): ties this log to its build
     REXLOG_INFO("[profile] active: {}", REXCVAR_GET(profile));
+    if (auto *rt = runtime(); rt && rt->kernel_state() &&
+                              rt->kernel_state()->user_profile()) {
+      rt->kernel_state()->user_profile()->set_name(REXCVAR_GET(mw3_username));
+      REXLOG_WARN("[profile] Player name: '{}'",
+                  rt->kernel_state()->user_profile()->name());
+    }
     // blur-nx (2026-11-17, #220; renut-ultimate port 151): the small-block
     // arena, blur_small_alloc_mb (32 MB by default, Blur's size; 0 in a game's
     // toml turns it off). Before the DLC install, as Blur has it.
