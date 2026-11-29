@@ -633,7 +633,16 @@ void MW3StartupDialog::EnsureInstallerTexture() {
       if (!rgba.empty() && w > 0 && h > 0) {
         installing_tex_ = immediate->CreateTexture(
             uint32_t(w), uint32_t(h), rex::ui::ImmediateTextureFilter::kLinear, false, rgba.data());
+        if (installing_tex_) {
+          REXLOG_INFO("[mw3_startup] Loaded embedded installer.jpg ({}x{})", w, h);
+        } else {
+          REXLOG_WARN("[mw3_startup] Failed to create texture for installer.jpg ({}x{})", w, h);
+        }
+      } else {
+        REXLOG_WARN("[mw3_startup] Failed to decode embedded installer.jpg ({} bytes)", jpg_len);
       }
+    } else {
+      REXLOG_WARN("[mw3_startup] Embedded installer.jpg is empty");
     }
   }
 }
@@ -904,7 +913,16 @@ void MW3StartupDialog::DrawIntro(ImGuiIO& io) {
         intro_h_ = uint32_t(h);
         intro_tex_ = immediate->CreateTexture(
             intro_w_, intro_h_, rex::ui::ImmediateTextureFilter::kLinear, false, rgba.data());
+        if (intro_tex_) {
+          REXLOG_INFO("[mw3_startup] Loaded embedded startup.png ({}x{})", w, h);
+        } else {
+          REXLOG_WARN("[mw3_startup] Failed to create texture for startup.png ({}x{})", w, h);
+        }
+      } else {
+        REXLOG_WARN("[mw3_startup] Failed to decode embedded startup.png ({} bytes)", png_len);
       }
+    } else {
+      REXLOG_WARN("[mw3_startup] Embedded startup.png is empty");
     }
   }
 

@@ -1,6 +1,6 @@
 /**
  * @file        ui/image_decode.cpp
- * @brief       PNG decode via stb_image. See image_decode.h.
+ * @brief       PNG and JPEG decode via stb_image. See image_decode.h.
  *
  * @copyright   Copyright (c) 2026 Rien Gupta <rgupta9@scu.edu>
  *              All rights reserved.
@@ -13,6 +13,7 @@
 #define STB_IMAGE_IMPLEMENTATION
 #define STBI_NO_STDIO
 #define STBI_ONLY_PNG
+#define STBI_ONLY_JPEG
 #define STBI_NO_FAILURE_STRINGS
 #include <stb_image.h>
 
