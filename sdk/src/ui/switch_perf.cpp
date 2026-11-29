@@ -56,6 +56,7 @@
 // banjo-nx (2026-10-27): the system core (core/threading_switch.cpp; its header clashes with switch.h).
 extern "C" int RexSwitchSystemCore(void);
 extern "C" int RexSwitchApplyNamedPriority(unsigned handle, const char* name);  // blur-nx: switch_thread_priorities
+extern "C" void RexSwitchRefreshNamedTables(void);
 extern "C" int RexSwitchSystemCoreMode(void);
 extern "C" unsigned RexSwitchAppCoreMask(void);
 extern "C" bool RexSwitchCoreIdleSample(int core, unsigned long long* idle_ticks, unsigned long long* at_ticks);
@@ -1692,6 +1693,16 @@ void RexSwitchPerfSetThreadName(u32 handle, const char* name) {
       std::strncpy(tmp, name, sizeof(tmp) - 1);
       std::memcpy(s.name, tmp, sizeof(tmp));
       return;
+    }
+  }
+}
+
+void RexSwitchPerfReapplyNamedPriorities(void) {
+  RexSwitchRefreshNamedTables();
+  for (auto& s : g_slots) {
+    const u32 handle = s.handle.load(std::memory_order_relaxed);
+    if (handle != 0 && s.name[0] != '\0') {
+      RexSwitchApplyNamedPriority(handle, s.name);
     }
   }
 }

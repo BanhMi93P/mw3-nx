@@ -15725,6 +15725,15 @@ void ClearTargets(const Targets &t, u32 flags, const plume::RenderRect &rect, co
                                              (flags & 0x30) == 0x30 ? " and stencil" : "")) + 1;
     gpu_profile::Mark(State(), label - 1);
   }
+  // OPT-5: MW3 issues ~24x per-frame 1x1 Xenos HiStencil flush clears (flags=0xA0 = STENCIL|HISTENCIL_PASS,
+  // no color or depth clear bits) even when 0 draws enable stencil. Skipping them while t.depth has never
+  // had stencil enabled avoids 24 mid-pass clearDepthStencil + scissor switches, redundant pass rebinds,
+  // and keeps t.depth->stencil_used false so banjo_deko3d_depth_handover stays eligible.
+  if (t.depth && !(flags & 0x1Fu) && (flags & 0xA0u) == 0xA0u &&
+      (rect.right - rect.left) <= 1 && (rect.bottom - rect.top) <= 1 &&
+      !t.depth->stencil_used) {
+    return;
+  }
   // banjo-nx (2026-10-19, banjo_deko3d_depth_handover): before the target is bound for the clear.
   if (t.depth && t.depth->handed)
     DepthHandOverBeforeBindLocked(t.depth, &rect, flags);

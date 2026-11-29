@@ -52,6 +52,10 @@ void Enable(); // blur-nx (2026-11-17, #220; renut-ultimate port 151):
 #include <filesystem>
 #include <functional>
 #include <string>
+#if REX_PLATFORM_SWITCH
+extern "C" void RexSwitchPerfReapplyNamedPriorities(void);
+extern "C" unsigned RexSwitchNamedPrioritiesApplied(void);
+#endif
 
 REXCVAR_DECLARE(bool,
                 banjo_show_fps); // banjo-nx (2026-10-21): profiler/profiler.cpp
@@ -372,6 +376,11 @@ public:
     // Switch: per-thread CPU accounting, the optional sampler and the stall
     // watchdog.
     banjo::profiler::Start();
+#if REX_PLATFORM_SWITCH
+    RexSwitchPerfReapplyNamedPriorities();
+    REXLOG_INFO("[threads] named priorities/cores applied: {}",
+                RexSwitchNamedPrioritiesApplied());
+#endif
     // PNG captures of the game image for testing (nfsmw_captura_cada_s = N
     // seconds; 0 = off). Taken from the presenter, so no overlay or window can
     // cover them.

@@ -417,13 +417,20 @@ bool ExtentClean(HostTexture &t, uint64_t proven) {
 uint64_t CheckedHash(const TextureFetch &fetch, HostTexture &t, bool sampled) {
   KnowGuestExtent(fetch, t);
   const bool cards = banjo::renut_gpu::StoreCardsOn();
+  // MW3 BUG-019A: CPU-written tiled textures (notably 3D $model_lighting, 512xHx4) can be updated
+  // anywhere in their guest extent. SampleHash only probes 1,024 bytes (~0.2%), missing updated slots
+  // when store cards catch the write and skipping Upload(). When store cards are active, clean
+  // static textures skip hashing in ~10 ns via ExtentClean; dirty textures (and single-mip 3D
+  // textures even without cards) hash the full extent so t.content_hash / ParkLocked stay consistent.
+  const bool full_hash =
+      !sampled || cards || (fetch.Dimension() == TextureDimension::Tex3D && !t.gpu_written && t.mip_levels == 1);
   if (cards && ExtentClean(t, t.hash_interval)) {
     t.hash_interval = CardsInterval();
-    // The bytes the hash would have read: all of a linear texture; SampleHash's ends and spans of a tiled one.
+    // The bytes the hash would have read: all of the extent when full_hash, else SampleHash's ends and spans.
     uint64_t bytes = 0;
     for (u32 i = 0; i < 2; ++i) {
       const uint32_t size = t.sample_pages[i] ? t.sample_sizes[i] : 0;
-      if (!sampled) {
+      if (full_hash) {
         bytes += size;
       } else if (size) {
         const uint32_t n = std::min<uint32_t>(size, kSampleEndBytes);
@@ -431,7 +438,7 @@ uint64_t CheckedHash(const TextureFetch &fetch, HostTexture &t, bool sampled) {
       }
     }
     if (banjo::renut_gpu::StoreCardsVerifyOn()) {
-      const uint64_t hash = sampled ? SampleHash(fetch, t) : ContentHash(fetch, t);
+      const uint64_t hash = full_hash ? ContentHash(fetch, t) : SampleHash(fetch, t);
       if (hash != t.last_hash) {
         static uint32_t logged = 0;
         if (logged++ < 32)
@@ -446,7 +453,7 @@ uint64_t CheckedHash(const TextureFetch &fetch, HostTexture &t, bool sampled) {
     banjo::renut_gpu::CountTextureCards(bytes, 0);
     return t.last_hash;
   }
-  const uint64_t hash = sampled ? SampleHash(fetch, t) : ContentHash(fetch, t);
+  const uint64_t hash = full_hash ? ContentHash(fetch, t) : SampleHash(fetch, t);
   t.last_hash = hash;
   t.hash_interval = cards ? CardsInterval() : UINT64_MAX;
   if (cards)
@@ -2220,7 +2227,9 @@ TextureBinding BindTextureLocked(u32 texture_va, const TextureFetch &device_fetc
                 depth_source->guest_va);
     }
     CopyDepthWords(t, *depth_source);
-  } else if (!t.gpu_written && t.checked_frame != g_frame) {
+  } else if (!t.gpu_written &&
+             (t.checked_frame != g_frame ||
+              (t.dimension == TextureDimension::Tex3D && t.mip_levels == 1 && banjo::renut_gpu::StoreCardsOn()))) {
     t.checked_frame = g_frame;
     if (!fetch.Tiled()) {
       RefreshLinearLocked(t, fetch);

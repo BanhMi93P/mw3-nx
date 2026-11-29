@@ -215,8 +215,9 @@ def stage_spec(prefix, spec, vs_text, ps_text, ps_present=True):
 
 def generic_drops(cid):
     """port 253 (rr6-nx, 2026-11-22): the constants plume_deko3d's genericDrops leaves out of a stage's generic
-    variant (the bools, 900, 901, 903-906, 909, 920-923, 929): keep the two lists the same."""
-    return 1000 <= cid <= 1255 or cid in (900, 901, 903, 904, 905, 906, 909, 929) or 920 <= cid <= 923
+    variant (the bools, 900, 901, 903-906, 909, 920-923, 926, 929, 932, 934-943, 950-973, 977): keep the two lists the same."""
+    return (1000 <= cid <= 1255 or cid in (900, 901, 903, 904, 905, 906, 909, 926, 929, 932, 977)
+            or 920 <= cid <= 923 or 934 <= cid <= 943 or 950 <= cid <= 973)
 
 
 # 2026-10-18: alpha functions (constant 903 = function + 1) assumed for a list pipeline that records none (a version 3

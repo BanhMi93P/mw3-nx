@@ -260,6 +260,10 @@ void RexSwitchWakeAddress(volatile uint32_t* word, int32_t count);
 /* blur-nx (2026-11-12, CPU batch 3): switch_thread_priorities. Gives the thread 'handle' the priority of the first
  * table entry whose prefix starts 'name'; returns that priority, or -1 (no entry, or the call failed). */
 int RexSwitchApplyNamedPriority(unsigned handle, const char* name);
+/* Refreshes switch_thread_priorities / switch_thread_cores / switch_yield_backoff_exempt from current CVars. */
+void RexSwitchRefreshNamedTables(void);
+/* Sleeps the calling Switch thread for ns nanoseconds via Horizon svcSleepThread. */
+void RexSwitchSleepNs(int64_t ns);
 /* How many threads switch_thread_priorities has set (for the log). */
 unsigned RexSwitchNamedPrioritiesApplied(void);
 

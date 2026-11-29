@@ -1,8 +1,11 @@
-// MW3 SP host CRT & error logging hooks.
+// MW3 host CRT, error logging, and Worker2 anti-spin hooks.
 #include <algorithm>
+#include <csetjmp>
 #include <cstdint>
 #include <cstring>
 #include <string_view>
+#include <thread>
+#include <unordered_map>
 
 #include <rex/hook.h>
 #include <rex/logging.h>
@@ -42,6 +45,14 @@ std::string_view SafeGuestString(const uint8_t *base, uint32_t va) {
 #define MW3_HOOK_SYS_ERROR sub_82360158
 #define MW3_IMP_SYS_ERROR __imp__sub_82360158
 #define MW3_HOOK_GPU_MEMMOVE sub_82409888
+#define MW3_HOOK_WORKER2 sub_824377A0
+#define MW3_W2_GET_SETJMP __imp__sub_822AF038
+#define MW3_W2_ERR_CLEANUP __imp__sub_8229F530
+#define MW3_W2_WAIT_EVENT __imp__sub_822AF050
+#define MW3_W2_NOTIFY_IDLE __imp__sub_822AF098
+#define MW3_W2_PROCESS_CMD __imp__sub_82436820
+#define MW3_W2_CMDLIST_VA 0x83EEDC74u
+#define MW3_W2_TABLE_VA 0x825BBF78u
 #else
 #define MW3_HOOK_MEMSET sub_824C9E80
 #define MW3_HOOK_MEMCPY sub_824C9FE0
@@ -50,6 +61,14 @@ std::string_view SafeGuestString(const uint8_t *base, uint32_t va) {
 #define MW3_HOOK_SYS_ERROR sub_82334410
 #define MW3_IMP_SYS_ERROR __imp__sub_82334410
 #define MW3_HOOK_GPU_MEMMOVE sub_823DEF28
+#define MW3_HOOK_WORKER2 sub_8240D040
+#define MW3_W2_GET_SETJMP __imp__sub_822A6678
+#define MW3_W2_ERR_CLEANUP __imp__sub_8229D290
+#define MW3_W2_WAIT_EVENT __imp__sub_822A6690
+#define MW3_W2_NOTIFY_IDLE __imp__sub_822A66D8
+#define MW3_W2_PROCESS_CMD __imp__sub_8240C0C0
+#define MW3_W2_CMDLIST_VA 0x8426D574u
+#define MW3_W2_TABLE_VA 0x82522EE8u
 #endif
 
 // void* memset(void* dst, int val, size_t len)
@@ -216,3 +235,177 @@ REX_HOOK_RAW(sub_82123608) {
 }
 #endif
 #endif
+
+// OPT-2: Worker2 (SP sub_8240D040 / MP sub_824377A0) only handles cmd types 5 and 19.
+// When any other queue owned by Worker0/Worker1 is active (*CMDLIST_VA != 0x7FFFFFFF),
+// the stock guest loop scans types [first..33], skips every disallowed queue with 0 work,
+// and jumps straight back with 0 yields / 0 sleeps, burning 85.3% of a Switch CPU core.
+// Back off cleanly with a 50 us sleep after 4 empty active scans so Worker0/1/Main/Server run uncontended.
+#if defined(__SWITCH__)
+extern "C" void RexSwitchSleepNs(int64_t ns);
+#endif
+
+inline std::unordered_map<uint32_t, jmp_buf> &get_jmp_buf_map() {
+  static thread_local std::unordered_map<uint32_t, jmp_buf> map;
+  return map;
+}
+
+namespace {
+
+inline void AtomicAddGuestU32(uint8_t *base, uint32_t va, int32_t delta) {
+  auto *ptr = reinterpret_cast<uint32_t *>(GuestRaw(base, va));
+  uint32_t cur_be = __atomic_load_n(ptr, __ATOMIC_RELAXED);
+  for (;;) {
+    const uint32_t cur = __builtin_bswap32(cur_be);
+    const uint32_t next_be = __builtin_bswap32(static_cast<uint32_t>(static_cast<int32_t>(cur) + delta));
+    if (__atomic_compare_exchange_n(ptr, &cur_be, next_be, true, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED))
+      break;
+  }
+  rex::memory::MarkStoreCardsAt(base, va, 4u);
+}
+
+inline void ClearFirstActiveIfEq(uint8_t *base, uint32_t cmdlist_va, uint32_t expected_type) {
+  auto *ptr = reinterpret_cast<uint32_t *>(GuestRaw(base, cmdlist_va));
+  uint32_t cur_be = __atomic_load_n(ptr, __ATOMIC_RELAXED);
+  const uint32_t sentinel_be = __builtin_bswap32(0x7FFFFFFFu);
+  for (;;) {
+    if (__builtin_bswap32(cur_be) != expected_type)
+      break;
+    if (__atomic_compare_exchange_n(ptr, &cur_be, sentinel_be, true, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {
+      rex::memory::MarkStoreCardsAt(base, cmdlist_va, 4u);
+      break;
+    }
+  }
+}
+
+inline uint32_t GuestLoadU32(const uint8_t *base, uint32_t va) {
+  return rex::memory::load_and_swap<uint32_t>(GuestRaw(base, va));
+}
+
+} // namespace
+
+REX_EXTERN(MW3_W2_GET_SETJMP);
+REX_EXTERN(MW3_W2_ERR_CLEANUP);
+REX_EXTERN(MW3_W2_WAIT_EVENT);
+REX_EXTERN(MW3_W2_NOTIFY_IDLE);
+REX_EXTERN(MW3_W2_PROCESS_CMD);
+
+REX_HOOK_RAW(MW3_HOOK_WORKER2) {
+  REXLOG_INFO("[MW3] Worker2 anti-spin hook active");
+  const uint32_t saved_r1 = ctx.r1.u32;
+  ctx.r1.u32 = saved_r1 - 160u;
+  rex::memory::store_and_swap<uint32_t>(GuestRaw(base, ctx.r1.u32), saved_r1);
+
+  ctx.r3.s64 = 2;
+  MW3_W2_GET_SETJMP(ctx, base);
+  const PPCContext env = ctx;
+  if (setjmp(::get_jmp_buf_map()[ctx.r3.u32]) != 0) {
+    ctx = env;
+    ctx.r3.s64 = 1;
+    MW3_W2_ERR_CLEANUP(ctx, base);
+  } else {
+    ctx.r3.s64 = 0;
+  }
+
+  constexpr uint32_t kCmdListVa = MW3_W2_CMDLIST_VA;
+  constexpr uint32_t kTableVa = MW3_W2_TABLE_VA;
+  uint32_t idle_spins = 0;
+
+wait_event:
+  idle_spins = 0;
+  AtomicAddGuestU32(base, kCmdListVa + 8u, 1);
+  MW3_W2_WAIT_EVENT(ctx, base);
+  AtomicAddGuestU32(base, kCmdListVa + 8u, -1);
+  uint32_t signaled_wake = 1u;
+
+  for (;;) {
+    uint32_t did_work = 0u;
+    const int32_t cur = static_cast<int32_t>(GuestLoadU32(base, kTableVa));
+    if (cur >= 0) {
+      const uint8_t allowed = *GuestRaw(base, kTableVa + 144u + static_cast<uint32_t>(cur));
+      const int32_t count = static_cast<int32_t>(
+          GuestLoadU32(base, kCmdListVa + 28u + (static_cast<uint32_t>(cur) << 7)));
+      if (allowed != 0u && count > 0) {
+        ctx.r3.u64 = static_cast<uint32_t>(cur);
+        ctx.r4.s64 = 0;
+        MW3_W2_PROCESS_CMD(ctx, base);
+        if (ctx.r3.s32 != 0) {
+          did_work = 1u;
+          do {
+            ctx.r3.u64 = static_cast<uint32_t>(cur);
+            ctx.r4.s64 = 0;
+            MW3_W2_PROCESS_CMD(ctx, base);
+          } while (ctx.r3.s32 != 0);
+        }
+        if (did_work != 0u) {
+          idle_spins = 0;
+          ClearFirstActiveIfEq(base, kCmdListVa, static_cast<uint32_t>(cur));
+          continue;
+        }
+      }
+    }
+
+    const uint32_t raw_first = GuestLoadU32(base, kCmdListVa);
+    const int32_t first_active = (raw_first == 0x7FFFFFFFu) ? 0 : static_cast<int32_t>(raw_first);
+    int32_t q = first_active;
+    bool restarted = false;
+    while (q < 34) {
+      const uint8_t allowed = *GuestRaw(base, kTableVa + 144u + static_cast<uint32_t>(q));
+      if (allowed != 0u) {
+        const int32_t count = static_cast<int32_t>(
+            GuestLoadU32(base, kCmdListVa + 28u + (static_cast<uint32_t>(q) << 7)));
+        if (count > 0) {
+          ctx.r3.u64 = static_cast<uint32_t>(q);
+          ctx.r4.s64 = 0;
+          MW3_W2_PROCESS_CMD(ctx, base);
+          if (ctx.r3.s32 != 0) {
+            for (;;) {
+              const int32_t active_q = static_cast<int32_t>(GuestLoadU32(base, kCmdListVa));
+              if (active_q < q) {
+                idle_spins = 0;
+                restarted = true;
+                break;
+              }
+              did_work = 1u;
+              ctx.r3.u64 = static_cast<uint32_t>(q);
+              ctx.r4.s64 = 0;
+              MW3_W2_PROCESS_CMD(ctx, base);
+              if (ctx.r3.s32 == 0)
+                break;
+            }
+            if (restarted)
+              break;
+          }
+          if (did_work != 0u) {
+            idle_spins = 0;
+            ClearFirstActiveIfEq(base, kCmdListVa, static_cast<uint32_t>(q));
+            restarted = true;
+            break;
+          }
+        }
+        ClearFirstActiveIfEq(base, kCmdListVa, static_cast<uint32_t>(q));
+      }
+      ++q;
+    }
+    if (restarted)
+      continue;
+
+    if (first_active != 0) {
+      if (++idle_spins > 4u) {
+#if defined(__SWITCH__)
+        RexSwitchSleepNs(50000);
+#else
+        std::this_thread::yield();
+#endif
+      }
+      continue;
+    }
+    idle_spins = 0;
+    if (signaled_wake != 0u) {
+      MW3_W2_NOTIFY_IDLE(ctx, base);
+      signaled_wake = 0u;
+      continue;
+    }
+    goto wait_event;
+  }
+}

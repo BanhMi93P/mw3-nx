@@ -1195,16 +1195,49 @@ def pass_earlyz(text):
 
 PLAINFETCH_DECL = ('#ifndef SPIRV_CROSS_CONSTANT_ID_926\n#define SPIRV_CROSS_CONSTANT_ID_926 0u\n#endif\n'
                    'const uint g_sasrtPlainFetch = SPIRV_CROSS_CONSTANT_ID_926;\n')
-_PF_COND = r'(?:!\(\((_\d+) \| (_\d+)\) != 0u\)|(_\d+))'
+# Form 1: !((_x | _y) != 0u)
+# Form 2/3: (_x | _y) == 0u or ((_x & 15u) | (_y & 7u)) == 0u
+# Hoisted bool _p for any of the three.
+_PF_COND = r'(?:!\(\((_\d+) \| (_\d+)\) != 0u\)|\(\((_\d+) & 15u\) \| \((_\d+) & 7u\)\) == 0u|\((_\d+) \| (_\d+)\) == 0u|(_\d+))'
 _PF_BLOCK = re.compile(r'bool (_\d+);\s*if \(' + _PF_COND + r'\)\s*\{\s*\1 = (_\d+) != 0;\s*\}\s*else\s*\{\s*\1 = true;\s*\}')
-_PF_NOT = r'bool {v} = !\(\((_\d+) \| (_\d+)\) != 0u\);'
+_PF_HOIST_RE = [
+    r'bool {v} = !\(\((_\d+) \| (_\d+)\) != 0u\);',
+    r'bool {v} = \((_\d+) \| (_\d+)\) == 0u;',
+    r'bool {v} = \(\((_\d+) & 15u\) \| \((_\d+) & 7u\)\) == 0u;',
+]
 _PF_SIGNS = r'uint {v} = \(g_UboShared\.v\[(\d+)u\]\.([xyzw]) >> 16u\) & 15u;'
+_PF_SIGNS_RAW = r'uint {v} = g_UboShared\.v\[(\d+)u\]\.([xyzw]) >> 16u;'
+_PF_SIGNS_MASK = r'uint {v} = (_\d+) & 15u;'
 _PF_GAMMA = r'uint {v} = \(g_UboShared\.v\[(\d+)u\]\.([xyzw]) >> 13u\) & 7u;'
+_PF_GAMMA_RAW = r'uint {v} = g_UboShared\.v\[(\d+)u\]\.([xyzw]) >> 13u;'
+_PF_GAMMA_MASK = r'uint {v} = (_\d+) & 7u;'
 _PF_EXP = r'int {v} = int\(g_UboShared\.v\[(\d+)u\]\.([xyzw]) << 6u\) >> 26;'
 
 
 def _pf_byte(m):
     return int(m.group(1)) * 16 + 'xyzw'.index(m.group(2)) * 4
+
+
+def _pf_resolve_ubo(var, direct_pat, mask_pat, raw_pat, text, start_hint=0):
+    win = text[max(0, start_hint - 1200):start_hint] if start_hint else text
+    v = re.escape(var)
+    for region, offset in ((win, max(0, start_hint - 1200)), (text, 0)):
+        m = re.search(direct_pat.format(v=v), region)
+        if m:
+            return (m, offset), (m, offset)
+        mm = re.search(mask_pat.format(v=v), region)
+        if mm:
+            rraw = re.escape(mm.group(1))
+            mr = re.search(raw_pat.format(v=rraw), region) or re.search(raw_pat.format(v=rraw), text)
+            if mr:
+                mr_off = offset if re.search(raw_pat.format(v=rraw), region) else 0
+                return (mr, mr_off), (mm, offset)
+        mr = re.search(raw_pat.format(v=v), region)
+        if mr:
+            return (mr, offset), (mr, offset)
+        if not start_hint:
+            break
+    return (None, 0), (None, 0)
 
 
 def pass_plainfetch(text):
@@ -1216,20 +1249,36 @@ def pass_plainfetch(text):
     fetch constant r have none of the three (render/draw.cpp SasrtPlainFetchMask), so the block's condition is false at
     compile time and uam drops it. Its default 0 leaves every block as it was. Same pixels: the condition was false for
     that draw anyway."""
-    if 'SPIRV_CROSS_CONSTANT_ID_926' in text or '>> 16u) & 15u;' not in text:
+    if '((g_sasrtPlainFetch >>' in text or ('>> 16u) & 15u;' not in text and '>> 16u;' not in text):
         return text
     is_vertex = re.search(r'\bgl_Position\b', text) is not None  # vivapinata-nx (2026-11-12): vertex shaders too
     edits = []
     for m in _PF_BLOCK.finditer(text):
-        b, x, y, p, e = m.group(1), m.group(2), m.group(3), m.group(4), m.group(5)
-        if p:
-            mn = re.search(_PF_NOT.format(v=re.escape(p)), text)
+        b = m.group(1)
+        e = m.group(9)
+        pos = m.start()
+        if m.group(2):
+            x, y = m.group(2), m.group(3)
+        elif m.group(4):
+            x, y = m.group(4), m.group(5)
+        elif m.group(6):
+            x, y = m.group(6), m.group(7)
+        else:
+            p = m.group(8)
+            mn = None
+            win = text[max(0, pos - 1200):pos]
+            for pat in _PF_HOIST_RE:
+                p_re = pat.format(v=re.escape(p))
+                mn = re.search(p_re, win) or re.search(p_re, text)
+                if mn:
+                    break
             if not mn:
                 continue
             x, y = mn.group(1), mn.group(2)
-        ms = re.search(_PF_SIGNS.format(v=re.escape(x)), text)
-        mg = re.search(_PF_GAMMA.format(v=re.escape(y)), text)
-        me = re.search(_PF_EXP.format(v=re.escape(e)), text)
+        (ms, ms_off), (ms_outer, ms_outer_off) = _pf_resolve_ubo(x, _PF_SIGNS, _PF_SIGNS_MASK, _PF_SIGNS_RAW, text, pos)
+        (mg, _), _ = _pf_resolve_ubo(y, _PF_GAMMA, _PF_GAMMA_MASK, _PF_GAMMA_RAW, text, pos)
+        e_re = _PF_EXP.format(v=re.escape(e))
+        me = re.search(e_re, text[max(0, pos - 1200):pos]) or re.search(e_re, text)
         if not (ms and mg and me):
             continue
         sb, gb, eb = _pf_byte(ms), _pf_byte(mg), _pf_byte(me)
@@ -1242,14 +1291,17 @@ def pass_plainfetch(text):
         gate = f'((g_sasrtPlainFetch >> {r}u) & 1u) == 0u'
         # 2026-11-12: and every fetch of a vertex shader (926 says the vertex shader's fetches too only since the shader
         # round, render/draw.cpp SasrtPlainFetchMask's vs_entry)
-        if text[:ms.start()].rstrip().endswith(SK_MARK) or is_vertex:
+        ms_abs = ms_off + ms.start()
+        ms_out_abs = ms_outer_off + ms_outer.start()
+        if text[:ms_abs].rstrip().endswith(SK_MARK) or text[:ms_out_abs].rstrip().endswith(SK_MARK) or is_vertex:
             gate = f'(!g_vivaRound || {gate})'
         edits.append((m.end(), f'\n    {b} = {b} && {gate};'))
     if not edits:
         return text
     for at, code in reversed(edits):
         text = text[:at] + code + text[at:]
-    text = insert_globals(text, PLAINFETCH_DECL)
+    if 'const uint g_sasrtPlainFetch' not in text:
+        text = insert_globals(text, PLAINFETCH_DECL)
     return with_viva_round(text) if '(!g_vivaRound || ' in text else text
 
 
@@ -1259,9 +1311,36 @@ def pass_plainfetch(text):
 
 _FC_SIGNS = re.compile(r'^(\s*uint (_\d+) = )(\(g_UboShared\.v\[(2[4-5])u\]\.([xyzw]) >> 16u\) & 15u);$', re.M)
 _FC_GAMMA = re.compile(r'^(\s*uint (_\d+) = )(\(g_UboShared\.v\[(2[4-5])u\]\.([xyzw]) >> 13u\) & 7u);$', re.M)
+_FC_SIGNS_RAW = re.compile(r'^(\s*uint (_\d+) = )(g_UboShared\.v\[(2[4-5])u\]\.([xyzw]) >> 16u);$', re.M)
+_FC_GAMMA_RAW = re.compile(r'^(\s*uint (_\d+) = )(g_UboShared\.v\[(2[4-5])u\]\.([xyzw]) >> 13u);$', re.M)
 _FC_EXP = re.compile(r'^(\s*int (_\d+) = )(int\(g_UboShared\.v\[([0-1])u\]\.([xyzw]) << 6u\) >> 26);$', re.M)
 # sasrt-nx (2026-11-09, sasrt_gpu_fetch_exp_3d_spec): the 3D (v[8 + r / 4]) and cube (v[16 + r / 4]) words' exponent
 _FC_EXP3 = re.compile(r'^(\s*int (_\d+) = )(int\(g_UboShared\.v\[(8|9|16|17)u\]\.([xyzw]) << 6u\) >> 26);$', re.M)
+
+
+_FC_MASK_SUFFIX = re.compile(r'\s*&\s*(\d+)u\b')
+
+
+def _fc_raw_masked_only(var, decl_end, max_mask, text):
+    """True iff every non-declaration use of `var` in `text` is immediately bit-masked by `& N` with N <= max_mask."""
+    seen_use = False
+    vlen = len(var)
+    tlen = len(text)
+    at = decl_end
+    while True:
+        pos = text.find(var, at)
+        if pos < 0:
+            break
+        at = pos + vlen
+        if pos > 0 and (text[pos - 1].isalnum() or text[pos - 1] in '_.'):
+            continue
+        if at < tlen and (text[at].isalnum() or text[at] == '_'):
+            continue
+        seen_use = True
+        mm = _FC_MASK_SUFFIX.match(text, at)
+        if not mm or int(mm.group(1)) > max_mask:
+            return False
+    return seen_use
 
 
 def _fc_decl(r):
@@ -1278,8 +1357,10 @@ def pass_fetchconv(text):
     words in bits 0-3, 4-6 and 7-12; each read of them becomes the constant, so the selects fold to the conversions this
     draw's texture has on the channels that have them, and the block's condition to false where none (as pass plainfetch,
     which it runs after). Default 0: each read as it was. Same values: the same pixels."""
-    if 'SPIRV_CROSS_CONSTANT_ID_950' in text or '>> 16u) & 15u;' not in text:
+    if '>> 16u) & 15u;' not in text and '>> 16u;' not in text:
         return text
+    existing_conv = {int(x) for x in re.findall(r'\bconst uint g_sasrtConv(\d+) =', text)}
+    existing_exp = {int(x) for x in re.findall(r'\bconst uint g_sasrtExp(\d+) =', text)}
     used = set()
 
     def slot(m, base):
@@ -1295,6 +1376,20 @@ def pass_fetchconv(text):
     def gamma(m):
         r = slot(m, 24)
         if r >= 8:
+            return m.group(0)
+        used.add(r)
+        return f'{m.group(1)}g_sasrtConvKnown{r} ? ((g_sasrtConv{r} >> 4u) & 7u) : ({m.group(3)});'
+
+    def signs_raw(m):
+        r = slot(m, 24)
+        if r >= 8 or not _fc_raw_masked_only(m.group(2), m.end(), 15, text):
+            return m.group(0)
+        used.add(r)
+        return f'{m.group(1)}g_sasrtConvKnown{r} ? (g_sasrtConv{r} & 15u) : ({m.group(3)});'
+
+    def gamma_raw(m):
+        r = slot(m, 24)
+        if r >= 8 or not _fc_raw_masked_only(m.group(2), m.end(), 7, text):
             return m.group(0)
         used.add(r)
         return f'{m.group(1)}g_sasrtConvKnown{r} ? ((g_sasrtConv{r} >> 4u) & 7u) : ({m.group(3)});'
@@ -1320,16 +1415,20 @@ def pass_fetchconv(text):
 
     text = _FC_SIGNS.sub(signs, text)
     text = _FC_GAMMA.sub(gamma, text)
+    text = _FC_SIGNS_RAW.sub(signs_raw, text)
+    text = _FC_GAMMA_RAW.sub(gamma_raw, text)
     text = _FC_EXP.sub(exp, text)
     text = _FC_EXP3.sub(exp3, text)
-    if not used and not used3:
+    new_used = used - existing_conv
+    new_used3 = used3 - existing_exp
+    if not new_used and not new_used3:
         return text
     # vivapinata-nx (2026-11-12, A/B 150): a samplerk read (its line after SK_MARK) takes the known word only with 975
     text, marked = re.subn(r'(' + re.escape(SK_MARK) + r'\n[ \t]*uint _\d+ = )g_sasrtConvKnown(\d+) \?',
                            r'\1(g_vivaRound && g_sasrtConvKnown\2) ?', text)
-    decl = ''.join(_fc_decl(r) for r in sorted(used))
+    decl = ''.join(_fc_decl(r) for r in sorted(new_used))
     decl += ''.join(f'#ifndef SPIRV_CROSS_CONSTANT_ID_{c}\n#define SPIRV_CROSS_CONSTANT_ID_{c} 0u\n#endif\n'
-                    f'const uint g_sasrtExp{c} = SPIRV_CROSS_CONSTANT_ID_{c};\n' for c in sorted(used3))
+                    f'const uint g_sasrtExp{c} = SPIRV_CROSS_CONSTANT_ID_{c};\n' for c in sorted(new_used3))
     text = insert_globals(text, decl)
     return with_viva_round(text) if marked else text
 
@@ -2744,66 +2843,6 @@ def with_viva_round(text):
 # renut-ultimate port 44, measured by rr6-nx the same day: with the ultimate renderer its pixel shaders were about 120
 # instructions heavier per fetch and the race drew 3.2 ms a frame more on the GPU. The mask: render/draw.cpp
 # PlainFetchMask)
-
-PLAINFETCH_DECL = ('#ifndef SPIRV_CROSS_CONSTANT_ID_926\n#define SPIRV_CROSS_CONSTANT_ID_926 0u\n#endif\n'
-                   'const uint g_sasrtPlainFetch = SPIRV_CROSS_CONSTANT_ID_926;\n')
-_PF_COND = r'(?:!\(\((_\d+) \| (_\d+)\) != 0u\)|(_\d+))'
-_PF_BLOCK = re.compile(r'bool (_\d+);\s*if \(' + _PF_COND + r'\)\s*\{\s*\1 = (_\d+) != 0;\s*\}\s*else\s*\{\s*\1 = true;\s*\}')
-_PF_NOT = r'bool {v} = !\(\((_\d+) \| (_\d+)\) != 0u\);'
-_PF_SIGNS = r'uint {v} = \(g_UboShared\.v\[(\d+)u\]\.([xyzw]) >> 16u\) & 15u;'
-_PF_GAMMA = r'uint {v} = \(g_UboShared\.v\[(\d+)u\]\.([xyzw]) >> 13u\) & 7u;'
-_PF_EXP = r'int {v} = int\(g_UboShared\.v\[(\d+)u\]\.([xyzw]) << 6u\) >> 26;'
-
-
-def _pf_byte(m):
-    return int(m.group(1)) * 16 + 'xyzw'.index(m.group(2)) * 4
-
-
-def pass_plainfetch(text):
-    """Renut's texture fetches apply Xenos' per-fetch-constant signs and gamma (SharedConstants.sampler_indices bits
-    13-19: v[24 + r / 4]) and the exponent adjust (texture_indices bits 20-25: v[r / 4] for a 2D fetch) to the texel in
-    a block that runs only when the fetch constant has any; for every other fetch the block is skipped and the texel is
-    used as it is. The block is a uniform branch, but its temporaries count in the shader's registers (the race's
-    G-buffer shader 33 GPRs with them, 28 without; the final pass 42 and 31). Constant 926, bit r: the draw's words for
-    fetch constant r have none of the three (render/draw.cpp PlainFetchMask), so the block's condition is false at
-    compile time and uam drops it. Its default 0 leaves every block as it was. Same pixels: the condition was false for
-    that draw anyway."""
-    if 'SPIRV_CROSS_CONSTANT_ID_926' in text or '>> 16u) & 15u;' not in text:
-        return text
-    is_vertex = re.search(r'\bgl_Position\b', text) is not None  # vivapinata-nx (2026-11-12): vertex shaders too
-    edits = []
-    for m in _PF_BLOCK.finditer(text):
-        b, x, y, p, e = m.group(1), m.group(2), m.group(3), m.group(4), m.group(5)
-        if p:
-            mn = re.search(_PF_NOT.format(v=re.escape(p)), text)
-            if not mn:
-                continue
-            x, y = mn.group(1), mn.group(2)
-        ms = re.search(_PF_SIGNS.format(v=re.escape(x)), text)
-        mg = re.search(_PF_GAMMA.format(v=re.escape(y)), text)
-        me = re.search(_PF_EXP.format(v=re.escape(e)), text)
-        if not (ms and mg and me):
-            continue
-        sb, gb, eb = _pf_byte(ms), _pf_byte(mg), _pf_byte(me)
-        r = (sb - 384) // 4
-        # the words of one fetch constant r: sampler_indices[r] (bytes 384-511) for both, texture_indices[d][r] (d the
-        # fetch's dimension, bytes 0-383) for the exponent
-        if sb != gb or not 384 <= sb < 512 or eb >= 384 or eb % 128 != 4 * r:
-            continue
-        # vivapinata-nx (2026-11-12, A/B 150): a samplerk read (its line after SK_MARK) skips its block only with 975
-        gate = f'((g_sasrtPlainFetch >> {r}u) & 1u) == 0u'
-        # 2026-11-12: and every fetch of a vertex shader (926 says the vertex shader's fetches too only since the shader
-        # round, render/draw.cpp SasrtPlainFetchMask's vs_entry)
-        if text[:ms.start()].rstrip().endswith(SK_MARK) or is_vertex:
-            gate = f'(!g_vivaRound || {gate})'
-        edits.append((m.end(), f'\n    {b} = {b} && {gate};'))
-    if not edits:
-        return text
-    for at, code in reversed(edits):
-        text = text[:at] + code + text[at:]
-    text = insert_globals(text, PLAINFETCH_DECL)
-    return with_viva_round(text) if '(!g_vivaRound || ' in text else text
-
 
 # ---------------------------------------------------------------------------------------------------------------------
 # pass: vskill — a vertex kill as the GPU does it: only a primitive whose vertices are all killed goes (constant 914)

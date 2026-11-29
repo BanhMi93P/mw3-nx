@@ -788,7 +788,8 @@ struct NamedValue {
   std::string prefix;
   long value;
 };
-std::once_flag g_named_once;
+std::mutex g_named_mutex;
+std::string g_named_prio_src, g_named_cores_src, g_named_exempt_src;
 std::vector<NamedValue> g_named_priority, g_named_cores;
 std::vector<std::string> g_named_exempt;  // blur-nx (2026-11-13, #60): switch_yield_backoff_exempt's prefixes
 std::atomic<uint32_t> g_named_applied{0};
@@ -813,21 +814,35 @@ void ParseNamed(const std::string& spec, long lo, long hi, std::vector<NamedValu
   }
 }
 
-void ParseNamedTables() {
+void RefreshNamedTablesLocked() {
   // An application's priorities (its NPDM: 0x1C-0x3B for the usual one); the audio threads sit at 0x2A-0x2D.
-  ParseNamed(REXCVAR_GET(switch_thread_priorities), 0x1C, 0x3B, g_named_priority);
-  ParseNamed(REXCVAR_GET(switch_thread_cores), 0x1, 0xF, g_named_cores);
-  // blur-nx (2026-11-13, #60): "PREFIX,PREFIX" (blanks around each trimmed).
+  const std::string prio = REXCVAR_GET(switch_thread_priorities);
+  const std::string cores = REXCVAR_GET(switch_thread_cores);
   const std::string exempt = REXCVAR_GET(switch_yield_backoff_exempt);
-  size_t at = 0;
-  while (at < exempt.size()) {
-    size_t end = exempt.find(',', at);
-    if (end == std::string::npos) end = exempt.size();
-    size_t a = at, b = end;
-    while (a < b && exempt[a] == ' ') ++a;
-    while (b > a && exempt[b - 1] == ' ') --b;
-    if (b > a) g_named_exempt.push_back(exempt.substr(a, b - a));
-    at = end + 1;
+  if (prio != g_named_prio_src) {
+    g_named_priority.clear();
+    ParseNamed(prio, 0x1C, 0x3B, g_named_priority);
+    g_named_prio_src = prio;
+  }
+  if (cores != g_named_cores_src) {
+    g_named_cores.clear();
+    ParseNamed(cores, 0x1, 0xF, g_named_cores);
+    g_named_cores_src = cores;
+  }
+  if (exempt != g_named_exempt_src) {
+    // blur-nx (2026-11-13, #60): "PREFIX,PREFIX" (blanks around each trimmed).
+    g_named_exempt.clear();
+    size_t at = 0;
+    while (at < exempt.size()) {
+      size_t end = exempt.find(',', at);
+      if (end == std::string::npos) end = exempt.size();
+      size_t a = at, b = end;
+      while (a < b && exempt[a] == ' ') ++a;
+      while (b > a && exempt[b - 1] == ' ') --b;
+      if (b > a) g_named_exempt.push_back(exempt.substr(a, b - a));
+      at = end + 1;
+    }
+    g_named_exempt_src = exempt;
   }
 }
 
@@ -843,25 +858,49 @@ extern "C" {
 // blur-nx (2026-11-13, #60): the calling thread is exempt from the yield backoff (MaybeYield reads it).
 thread_local bool g_rex_yield_backoff_exempt = false;
 
+void RexSwitchRefreshNamedTables(void) {
+  std::lock_guard<std::mutex> lock(g_named_mutex);
+  RefreshNamedTablesLocked();
+}
+
+void RexSwitchSleepNs(int64_t ns) {
+  if (ns > 0) svcSleepThread(ns);
+}
+
 int RexSwitchApplyNamedPriority(unsigned handle, const char* name) {
   if (!handle || !name) return -1;
-  std::call_once(g_named_once, ParseNamedTables);
-  // blur-nx (2026-11-13, #60): switch_yield_backoff_exempt, for the thread naming itself.
-  if (!g_named_exempt.empty() && handle == threadGetCurHandle()) {
-    for (const std::string& prefix : g_named_exempt)
-      if (std::strncmp(name, prefix.c_str(), prefix.size()) == 0) g_rex_yield_backoff_exempt = true;
+  bool has_core = false;
+  long core_val = 0;
+  bool has_prio = false;
+  long prio_val = 0;
+  {
+    std::lock_guard<std::mutex> lock(g_named_mutex);
+    RefreshNamedTablesLocked();
+    // blur-nx (2026-11-13, #60): switch_yield_backoff_exempt, for the thread naming itself.
+    if (!g_named_exempt.empty() && handle == threadGetCurHandle()) {
+      for (const std::string& prefix : g_named_exempt)
+        if (std::strncmp(name, prefix.c_str(), prefix.size()) == 0) g_rex_yield_backoff_exempt = true;
+    }
+    if (g_named_priority.empty() && g_named_cores.empty()) return -1;
+    if (const NamedValue* c = FindNamed(g_named_cores, name)) {
+      has_core = true;
+      core_val = c->value;
+    }
+    if (const NamedValue* p = FindNamed(g_named_priority, name)) {
+      has_prio = true;
+      prio_val = p->value;
+    }
   }
-  if (g_named_priority.empty() && g_named_cores.empty()) return -1;
   int result = -1;  // (the exemption above needs no table of these)
-  if (const NamedValue* c = FindNamed(g_named_cores, name)) {
-    const u32 mask = u32(c->value) & RexSwitchProcessCoreMask();
+  if (has_core) {
+    const u32 mask = u32(core_val) & RexSwitchProcessCoreMask();
     if (mask != 0 && R_SUCCEEDED(svcSetThreadCoreMask(handle, __builtin_ctz(mask), mask)))
       g_named_applied.fetch_add(1, std::memory_order_relaxed);
   }
-  if (const NamedValue* p = FindNamed(g_named_priority, name)) {
-    if (R_SUCCEEDED(svcSetThreadPriority(handle, int(p->value)))) {
+  if (has_prio) {
+    if (R_SUCCEEDED(svcSetThreadPriority(handle, int(prio_val)))) {
       g_named_applied.fetch_add(1, std::memory_order_relaxed);
-      result = int(p->value);
+      result = int(prio_val);
     }
   }
   return result;
