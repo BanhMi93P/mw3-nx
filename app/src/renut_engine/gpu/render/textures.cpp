@@ -271,6 +271,24 @@ bool SingleComponent(plume::RenderFormat format) {
   }
 }
 
+// Host formats with two components (Xenos RGGG: B and A replicate G, e.g. DXN/BC5 normal maps read at .xw).
+bool TwoComponent(plume::RenderFormat format) {
+  using F = plume::RenderFormat;
+  switch (format) {
+  case F::R8G8_UNORM:
+  case F::R8G8_SNORM:
+  case F::R16G16_UNORM:
+  case F::R16G16_SNORM:
+  case F::R16G16_FLOAT:
+  case F::R32G32_FLOAT:
+  case F::BC5_UNORM:
+  case F::BC5_SNORM:
+    return true;
+  default:
+    return false;
+  }
+}
+
 // The view mapping of a fetch constant swizzle: which stored component each
 // shader component reads (0-3 XYZW, 4 zero, 5 one), with X and Z exchanged
 // for content stored so (swap_red_blue, see Create). A one-component format
@@ -280,10 +298,13 @@ bool SingleComponent(plume::RenderFormat format) {
 plume::RenderComponentMapping SwizzleMapping(u32 swizzle, bool swap_red_blue,
                                              plume::RenderFormat format) {
   const bool single = SingleComponent(format);
+  const bool two = !single && TwoComponent(format);
   auto component = [&](uint32_t c) {
     uint32_t source = (swizzle >> (c * 3)) & 7;
     if (single && source < 4)
       source = 0;
+    else if (two && source > 1 && source < 4)
+      source = 1;
     else if (swap_red_blue && (source == 0 || source == 2))
       source ^= 2;
     return ViewSwizzle(source);

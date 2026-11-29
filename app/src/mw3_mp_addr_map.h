@@ -500,17 +500,21 @@
 #define __imp__sub_82096050 __imp__sub_820A6050
 #define sub_82096170 sub_820A6170  // core:FindTextureSize
 #define __imp__sub_82096170 __imp__sub_820A6170
-#define sub_820964F0 sub_820A64F0  // core:Get2DSurfaceDesc
+#define sub_820964F0 sub_820A64F0  // core:GetTextureDimensions
 #define __imp__sub_820964F0 __imp__sub_820A64F0
-#define sub_82096588 sub_820A6588  // core:Get3DSurfaceDesc
+#define sub_82096588 sub_820A6588  // core:GetGpuTextureDimensions
 #define __imp__sub_82096588 __imp__sub_820A6588
-#define sub_82096628 sub_820A6628  // core:LevelLayout
+#define sub_82096628 sub_820A6628  // core:GetMipTailLevelOffsetCoords
 #define __imp__sub_82096628 __imp__sub_820A6628
-#define sub_82096780 sub_820A6780  // core:SubresourceLayout
+#define sub_82096780 sub_820A6780  // core:LevelLayout
 #define __imp__sub_82096780 __imp__sub_820A6780
-#define sub_82096D50 sub_820A6D50  // core:D3D_LockSurface
+#define sub_82096B50 sub_820A6B50  // core:Get2DSurfaceDesc
+#define __imp__sub_82096B50 __imp__sub_820A6B50
+#define sub_82096C50 sub_820A6C50  // core:Get3DSurfaceDesc
+#define __imp__sub_82096C50 __imp__sub_820A6C50
+#define sub_82096D50 sub_820A6D50  // core:SubresourceLayout
 #define __imp__sub_82096D50 __imp__sub_820A6D50
-#define sub_82097278 sub_820A7298  // core:D3DSurface_LockRect
+#define sub_82097278 sub_820A7298  // core:D3DTexture_LockRect_thunk
 #define __imp__sub_82097278 __imp__sub_820A7298
 #define sub_820972C8 sub_820A7328  // core:SetTextureHeader
 #define __imp__sub_820972C8 __imp__sub_820A7328
@@ -518,9 +522,9 @@
 #define __imp__sub_82097830 __imp__sub_820A7890
 #define sub_82097840 sub_820A78A8  // core:D3DTexture_GetSurfaceLevel
 #define __imp__sub_82097840 __imp__sub_820A78A8
-#define sub_82097910 sub_820A78A0  // core:D3D_Lock2DSurface
+#define sub_82097910 sub_820A78A0  // core:D3DTexture_GetLevelDesc_thunk
 #define __imp__sub_82097910 __imp__sub_820A78A0
-#define sub_82097918 sub_820A7998  // core:D3D_Lock3DSurface
+#define sub_82097918 sub_820A7998  // core:D3DVolumeTexture_GetLevelDesc_thunk
 #define __imp__sub_82097918 __imp__sub_820A7998
 #define sub_82097920 sub_820A79A0  // core:D3DDevice_CreateTexture
 #define __imp__sub_82097920 __imp__sub_820A79A0
@@ -570,13 +574,15 @@
 #define __imp__sub_82098EE8 __imp__sub_820A8F68
 #define sub_820991E0 sub_820A9260  // core:LockResource
 #define __imp__sub_820991E0 __imp__sub_820A9260
+#define sub_82099330 sub_820A9560  // core:D3D_UnlockResource
+#define __imp__sub_82099330 __imp__sub_820A9560
 #define sub_82099548 sub_820A9778  // core:D3DResource_AddRef
 #define __imp__sub_82099548 __imp__sub_820A9778
 #define sub_820995C0 sub_820A97F0  // core:D3DResource_Release
 #define __imp__sub_820995C0 __imp__sub_820A97F0
 #define sub_82099640 sub_820A9870  // core:D3DResource_GetType
 #define __imp__sub_82099640 __imp__sub_820A9870
-#define sub_820996D0 sub_820A9A28  // core:D3D_UnlockResource
+#define sub_820996D0 sub_820A9A28  // core:DoBeginExportNanVertex
 #define __imp__sub_820996D0 __imp__sub_820A9A28
 #define sub_82099BB0 sub_820A9F08  // core:D3DDevice_BeginExport
 #define __imp__sub_82099BB0 __imp__sub_820A9F08

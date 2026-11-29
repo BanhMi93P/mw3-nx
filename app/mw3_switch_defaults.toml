@@ -24,6 +24,7 @@ banjo_renut_whole_buffers = false
 banjo_renut_draw_counts = false
 banjo_renut_tags_check = 256
 banjo_deko3d_log_misses = false
+banjo_renut_all_surface_headers = true
 
 # ARM64 memory-ordering & IO safety
 blur_guest_cas_relaxed = false
@@ -41,10 +42,10 @@ banjo_xma_frame_cache = true
 
 # CPU core pinning & synchronization tuning (keep core 1 clear for render thread, core 3 for system/audio)
 switch_thread_cores = "Main XThread=0x1,Server=0x4,Database=0x5,Backend=0x5,Stream=0x5,Worker0=0x5,Worker1=0x5,Worker2=0x5,XMA Decoder=0x8,Audio Worker=0x8"
-switch_thread_priorities = "Main XThread=0x38,Server=0x38,Worker0=0x39,Worker1=0x39,Worker2=0x39"
-switch_yield_backoff_exempt = "Main XThread,Server,Worker0,Worker1,Worker2"
-kernel_critsec_spin = 512
-global_lock_spin = 96
+switch_thread_priorities = "Main XThread=0x3A,Server=0x3A,Worker0=0x3B,Worker1=0x3B,Worker2=0x3B"
+switch_yield_backoff_exempt = ""
+kernel_critsec_spin = 128
+global_lock_spin = 32
 thread_event_spin = 16
 thread_semaphore_address_wait = true
 
@@ -89,7 +90,7 @@ banjo_deko3d_eager_kicks = false
 sasrt_gpu_tiled_cache = false
 sasrt_gpu_lazy_depth_resolve = true
 banjo_deko3d_cached_commands = true
-banjo_renut_anisotropy_cap = 2
+banjo_renut_anisotropy_cap = 0
 banjo_renut_replay_lookahead = false
 
 # DLC, Update & controller defaults

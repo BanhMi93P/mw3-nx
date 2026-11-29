@@ -234,6 +234,9 @@ struct StackHeaderSet {
 };
 void CaptureStackHeaders(const u8 *device, StackHeaderSet &out);
 void SetReplayStackHeaders(const StackHeaderSet *set);
+// Resolves a D3DSurface's descriptor words the same way GetHostSurfaceLocked does
+// (honoring g_replay_stack_headers and stack fallback when StackSurfaceHeadersOn is enabled).
+const d3d::SurfaceDesc *ResolveSurfaceDescLocked(u32 surface_va, d3d::SurfaceDesc &scratch);
 // blur-nx (2026-11-10, port 76; its key 216: blur_renut_sample_grid_resolve): for a 4x or 2x colour surface, the
 // single-sampled target over the same EDRAM base with the same host format and scale whose pixels are its samples (4x:
 // twice the pitch; 2x: the same pitch, twice the rows), or nullptr.

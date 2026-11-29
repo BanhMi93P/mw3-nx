@@ -10564,7 +10564,8 @@ void SurfaceDescWords(u32 va, u32 out[4]) {
   out[0] = out[1] = out[2] = out[3] = 0;
   if (!va)
     return;
-  if (const auto *desc = GuestPtr<const d3d::SurfaceDesc>(va + sizeof(d3d::Resource))) {
+  d3d::SurfaceDesc scratch;
+  if (const auto *desc = ResolveSurfaceDescLocked(va, scratch)) {
     out[0] = desc->Size;
     out[1] = desc->SurfaceInfo;
     out[2] = desc->Format;
@@ -10762,6 +10763,34 @@ struct KeyHot {
     return {k.point_sprite, k.color_count, k.color_mask, k.depth_control, k.stencil_ref_mask};
   }
 };
+inline void SaveTargetWords(const Targets &t, u32 desc[d3d::kMaxRenderTargets + 1][4]) {
+  for (u32 i = 0; i < t.color_count; ++i) {
+    desc[i][0] = t.colors[i]->size_word;
+    desc[i][1] = t.colors[i]->info_word;
+    desc[i][2] = t.colors[i]->format_word;
+    desc[i][3] = t.colors[i]->color_info_word;
+  }
+  if (t.depth) {
+    desc[d3d::kMaxRenderTargets][0] = t.depth->size_word;
+    desc[d3d::kMaxRenderTargets][1] = t.depth->info_word;
+    desc[d3d::kMaxRenderTargets][2] = t.depth->format_word;
+    desc[d3d::kMaxRenderTargets][3] = t.depth->color_info_word;
+  }
+}
+inline void RestoreTargetWords(const Targets &t, const u32 desc[d3d::kMaxRenderTargets + 1][4]) {
+  for (u32 i = 0; i < t.color_count; ++i) {
+    t.colors[i]->size_word = desc[i][0];
+    t.colors[i]->info_word = desc[i][1];
+    t.colors[i]->format_word = desc[i][2];
+    t.colors[i]->color_info_word = desc[i][3];
+  }
+  if (t.depth) {
+    t.depth->size_word = desc[d3d::kMaxRenderTargets][0];
+    t.depth->info_word = desc[d3d::kMaxRenderTargets][1];
+    t.depth->format_word = desc[d3d::kMaxRenderTargets][2];
+    t.depth->color_info_word = desc[d3d::kMaxRenderTargets][3];
+  }
+}
 struct FastState {
   bool valid = false;
   uint64_t seq = 0;
@@ -10771,6 +10800,7 @@ struct FastState {
   const u32 *shader_strides = nullptr;
   bool declaration_from_va = false;  // the device's declaration (not the shader's own), kept while kFieldDecl is not set
   Targets targets;
+  u32 target_desc[d3d::kMaxRenderTargets + 1][4] = {};
   uint64_t surface_epoch = 0;
   uint64_t sasrt_write_seq = 0;  // sasrt-nx (2026-10-29): g_surface_write_seq after the last draw (the EDRAM depth restore)
   ViewportState viewport;
@@ -10846,11 +10876,19 @@ uint64_t g_rs_id_hits = 0, g_rs_id_new = 0;  // the 10 s line's
 uint64_t RenderStateIdLocked(const u32 rs[20], const Targets &t) {
   u32 sig[8] = {};
   sig[0] = t.color_count | (t.depth || t.depth_dropped ? 0x100u : 0u);
-  for (u32 i = 0; i < t.color_count && i < 4; ++i)
+  u32 gamma_bias = 0;
+  for (u32 i = 0; i < t.color_count && i < 4; ++i) {
     sig[1 + i] = u32(t.colors[i]->format);
+    if (banjo::renut_gpu::TargetGammaBiasOn()) {
+      if (((t.colors[i]->color_info_word >> 16) & 0xF) == 1)
+        gamma_bias |= 0x10u << i;
+      gamma_bias |= ((t.colors[i]->color_info_word >> 20) & 0x3Fu) << (8 + 6 * i);
+    }
+  }
   sig[5] = t.depth ? u32(t.depth->format) : u32(plume::RenderFormat::UNKNOWN);
   const HostSurface *first = t.color_count ? t.colors[0] : t.depth;
   sig[6] = first ? u32(first->samples) : 0u;
+  sig[7] = gamma_bias;
   u32 slot;
 #if defined(__aarch64__) && defined(__ARM_FEATURE_CRC32)
   // sasrt-nx (2026-11-20, sasrt_rt4_state_id_crc; the third table's #25, the first's #42): the table's index from a
@@ -10875,7 +10913,7 @@ uint64_t RenderStateIdLocked(const u32 rs[20], const Targets &t) {
     uint64_t h = 0x9E3779B97F4A7C15ull;
     for (u32 i = 0; i < 20; ++i)
       h = (h ^ rs[i]) * 0xFF51AFD7ED558CCDull;
-    for (u32 i = 0; i < 7; ++i)
+    for (u32 i = 0; i < 8; ++i)
       h = (h ^ sig[i]) * 0xC4CEB9FE1A85EC53ull;
     slot = u32(h >> 56);
   }
@@ -10923,6 +10961,7 @@ struct alignas(64) HostPacket {
   u32 booleans[8] = {};
   u32 rs[20] = {};
   Targets targets;
+  u32 target_desc[d3d::kMaxRenderTargets + 1][4] = {};
   ViewportState viewport;
 };
 constexpr u32 kHostPacketBits = 13;  // 8,192 packets, direct-mapped (a city frame draws ~4,800 states)
@@ -11400,7 +11439,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
   // The targets gathered again (stage 2) when their words changed, a target was built, retired or rebound since
   // (the surface epoch), or the draw before's depth target was left out (DropSmallerDepth, which reads the depth
   // control) and the depth control may have changed.
-  const bool targets_changed = (fields & kFieldTargets) || f.surface_epoch != SurfaceEpochLocked() ||
+  const bool targets_changed = (fields & (kFieldTargets | kFieldDest)) || f.surface_epoch != SurfaceEpochLocked() ||
                                (f.targets.depth_dropped && (fields & kFieldViewPackets));
   if (cfg.draw_log || cfg.census || banjo::renut_gpu::ResolveTraceOn() || g_dump_fetch)
     return FastMiss(kFastDiag);
@@ -11593,11 +11632,14 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
   Targets gathered;
   if (targets_changed && pk_targets) {
     gathered = pk->targets;  // banjo-nx (2026-10-28, host packets): the same state and surfaces, the same targets
+    RestoreTargetWords(gathered, pk->target_desc);
   } else if (targets_changed) {
     if (!GatherTargets(device, gathered))
       return FastMiss(kFastFields);
     if (gathered.depth && gathered.color_count && gathered.depth->scale != gathered.scale)
       DropSmallerDepth(device, gathered, vs->hash, device_ps ? device_ps->hash : 0);
+  } else {
+    RestoreTargetWords(f.targets, f.target_desc);
   }
   const Targets &targets = targets_changed ? gathered : f.targets;
   // sasrt-nx (2026-10-29): the EDRAM depth restore (GatherTargets does it for gathered targets) for kept ones too, when another
@@ -12489,6 +12531,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
   f.seq = chain.seq;
   if (targets_changed) {
     f.targets = targets;
+    SaveTargetWords(targets, f.target_desc);
     f.surface_epoch = SurfaceEpochLocked();
   }
   f.vs = vs;
@@ -12534,6 +12577,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
       std::memcpy(e.booleans, sc.booleans, sizeof(e.booleans));
       std::memcpy(e.rs, f.rs, sizeof(e.rs));
       e.targets = targets;
+      SaveTargetWords(targets, e.target_desc);
       e.viewport = f.viewport;
       ++g_packet_made;
     }
@@ -12593,6 +12637,7 @@ void StoreFastStateLocked(const DrawCall &call, ShaderRecord *vs, ShaderRecord *
     f.draw_texture_mask = texture_mask;  // the draw's own (after its depth-only answer)
   }
   f.targets = targets;
+  SaveTargetWords(targets, f.target_desc);
   f.surface_epoch = SurfaceEpochLocked();
   f.sasrt_write_seq = g_surface_write_seq;  // sasrt-nx (2026-10-29): the EDRAM depth restore (FastDrawLocked)
   f.viewport = viewport;
@@ -13624,12 +13669,46 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
     CountReuse(0, targets_reused);  // banjo-nx (2026-10-23)
   if (targets_reused) {
     targets = g_targets_reuse.targets;
+    for (u32 i = 0; i < targets.color_count; ++i) {
+      HostSurface *c = targets.colors[i];
+      const u32 *d = g_targets_reuse.desc[i];
+      if (c->color_info_word != d[3] || c->size_word != d[0] || c->info_word != d[1] || c->format_word != d[2]) {
+        static uint32_t drift_logged = 0;
+        if (drift_logged++ < 4)
+          RGPU_INFO("[renut] TargetsReuse restored drifted surface {:08X} (slot {}): color_info {:08X} -> {:08X}, "
+                    "size {:08X} -> {:08X}, info {:08X} -> {:08X}, fmt {:08X} -> {:08X}",
+                    g_targets_reuse.va[i], i, c->color_info_word, d[3], c->size_word, d[0], c->info_word, d[1],
+                    c->format_word, d[2]);
+        c->size_word = d[0];
+        c->info_word = d[1];
+        c->format_word = d[2];
+        c->color_info_word = d[3];
+      }
+    }
+    if (targets.depth) {
+      HostSurface *z = targets.depth;
+      const u32 *d = g_targets_reuse.desc[d3d::kMaxRenderTargets];
+      z->size_word = d[0];
+      z->info_word = d[1];
+      z->format_word = d[2];
+      z->color_info_word = d[3];
+    }
     if (targets_verify) {
+      u32 before_ci[d3d::kMaxRenderTargets] = {};
+      for (u32 i = 0; i < targets.color_count; ++i)
+        before_ci[i] = targets.colors[i]->color_info_word;
       Targets made;
-      if (!GatherTargets(device, made) || !SameTargets(made, targets)) {
+      bool ci_same = true;
+      const bool ok = GatherTargets(device, made) && SameTargets(made, targets);
+      if (ok) {
+        for (u32 i = 0; i < targets.color_count; ++i)
+          ci_same = ci_same && made.colors[i]->color_info_word == before_ci[i];
+      }
+      if (!ok || !ci_same) {
         static uint32_t logged = 0;
         if (logged++ < 8)
-          RGPU_WARN("banjo_renut_chain_reuse_verify: the reused targets differ from those gathered");
+          RGPU_WARN("banjo_renut_chain_reuse_verify: the reused targets differ from those gathered{}",
+                    ok && !ci_same ? " (color_info_word)" : "");
         targets = made;
       }
     }
@@ -14288,8 +14367,10 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
     uint64_t layout_hash = 0, surface_epoch = 0;
     u32 primitive = 0, alpha_test_func = 0, color_count = 0;
     bool per_instance = false;
+    bool depth_dropped = false;
     int ab_off = 0;
     HostSurface *colors[d3d::kMaxRenderTargets] = {};
+    u32 color_info[d3d::kMaxRenderTargets] = {};
     HostSurface *depth = nullptr;
     PipelineKey key{};
   };
@@ -14306,9 +14387,10 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
                 reuse.layout_hash == declaration->layout_hash && reuse.primitive == call.primitive &&
                 reuse.per_instance == geometry.per_instance && reuse.alpha_test_func == sc.alpha_test_func &&
                 reuse.color_count == targets.color_count && reuse.depth == targets.depth &&
+                reuse.depth_dropped == targets.depth_dropped &&
                 reuse.surface_epoch == surface_epoch && reuse.ab_off == ab_off;
   for (u32 i = 0; reused && i < targets.color_count; ++i)
-    reused = reuse.colors[i] == targets.colors[i];
+    reused = reuse.colors[i] == targets.colors[i] && reuse.color_info[i] == targets.colors[i]->color_info_word;
   const FetchSpec fetch_spec = FetchSpecWords(sc, *vs, geometry.per_instance, ab_off);  // banjo-nx (banjo_gpu_fetch_spec)
   if (reused && FetchSpecDiffers(reuse.key, fetch_spec))  // vivapinata-nx (2026-11-12): every draw (the shader round)
     reused = false;
@@ -14369,9 +14451,12 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
     reuse.alpha_test_func = sc.alpha_test_func;
     reuse.color_count = targets.color_count;
     reuse.per_instance = geometry.per_instance;
+    reuse.depth_dropped = targets.depth_dropped;
     reuse.ab_off = ab_off;
-    for (u32 i = 0; i < d3d::kMaxRenderTargets; ++i)
+    for (u32 i = 0; i < d3d::kMaxRenderTargets; ++i) {
       reuse.colors[i] = i < targets.color_count ? targets.colors[i] : nullptr;
+      reuse.color_info[i] = i < targets.color_count ? targets.colors[i]->color_info_word : 0u;
+    }
     reuse.depth = targets.depth;
     if (!reused)
       reuse.key = key;

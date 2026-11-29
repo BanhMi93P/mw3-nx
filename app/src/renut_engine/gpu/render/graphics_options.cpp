@@ -158,9 +158,10 @@ bool IsPostProcessBuffer(const d3d::SurfaceDesc &desc, u32 width, u32 height) {
 bool IsLowPrecisionPostTarget(const d3d::SurfaceDesc &desc) {
   const u32 width = d3d::SurfaceWidth(desc.Size);
   const u32 height = d3d::SurfaceHeight(desc.Size);
+  const GpuColorFormat cf = GpuColorFormat((u32(desc.ColorInfo) >> 16) & 0xF);
   return !d3d::IsDepthFormat(desc.Format) && ((u32(desc.SurfaceInfo) >> 16) & 3) == 0 &&
          width * 2 <= GuestScreenWidth() && height * 2 <= kGuestScreenHeight &&
-         GpuColorFormat((u32(desc.ColorInfo) >> 16) & 0xF) == GpuColorFormat::Fmt8_8_8_8;
+         (cf == GpuColorFormat::Fmt8_8_8_8 || cf == GpuColorFormat::Fmt8_8_8_8_Gamma);
 }
 
 // The options as LatchGraphicsOptionsLocked last read them: the draw path

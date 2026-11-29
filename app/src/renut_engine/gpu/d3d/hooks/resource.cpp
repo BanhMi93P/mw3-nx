@@ -715,6 +715,13 @@ u32 LockResource_hook(u32 resource, u32 /*type*/, u32 mip_lock, u32 base_address
   return LockResource(resource, mip_lock, base_address, mip_address, address, size, flags);
 }
 
+// MW3 SP sub_820991E0 is compiled as a 4-argument release helper
+// (resource, base_address, address, size) returning the 0xC0000000 GPU window;
+// MW3 MP sub_820A9260 preserves the full 9-argument signature.
+u32 LockResource_mw3_hook(u32 resource, u32 base_address, u32 address, u32 size) {
+  return LockResource(resource, 0, base_address, 0, address, size, 0x10);
+}
+
 // void *D3DVertexBuffer_Lock(D3DVertexBuffer*, UINT OffsetToLock, UINT SizeToLock,
 //     DWORD Flags) [0x8263D5E8]: the whole buffer.
 u32 D3DVertexBuffer_Lock_hook(u32 buffer, u32 /*offset*/, u32 /*size*/, u32 flags) {
@@ -1731,21 +1738,26 @@ u32 AddRefResource(u32 resource) {
 
 BANJO_RENUT_HOOK(sub_82097A40, D3DDevice_CreateSurface_hook);
 BANJO_RENUT_HOOK(sub_82098EE8, D3DResource_Destroy_hook);
-BANJO_RENUT_HOOK(sub_820996D0, D3D_UnlockResource_hook);
+BANJO_RENUT_HOOK(sub_82099330, D3D_UnlockResource_hook);
+#ifdef MW3_BUILD_MP
 BANJO_RENUT_HOOK(sub_820991E0, LockResource_hook);
-BANJO_RENUT_HOOK(sub_82096D50, D3D_LockSurface_hook);
-BANJO_RENUT_HOOK(sub_82097910, D3D_Lock2DSurface_hook);
-BANJO_RENUT_HOOK(sub_82097918, D3D_Lock3DSurface_hook);
-BANJO_RENUT_HOOK(sub_82097278, D3DSurface_LockRect_hook);
+#else
+BANJO_RENUT_HOOK(sub_820991E0, LockResource_mw3_hook);
+#endif
+BANJO_RENUT_HOOK(sub_82096D50, SubresourceLayout_hook);
+BANJO_RENUT_HOOK(sub_82096B50, Get2DSurfaceDesc);
+BANJO_RENUT_HOOK(sub_82096C50, Get3DSurfaceDesc);
+BANJO_RENUT_HOOK(sub_82097910, Get2DSurfaceDesc);
+BANJO_RENUT_HOOK(sub_82097918, Get3DSurfaceDesc);
 BANJO_RENUT_HOOK(sub_82099548, D3DResource_AddRef_hook);
 BANJO_RENUT_HOOK(sub_820995C0, D3DResource_Release_hook);
 BANJO_RENUT_HOOK(sub_82099640, D3DResource_GetType_hook);
 BANJO_RENUT_HOOK(sub_82097BA8, D3DSurface_GetDesc_hook);
 BANJO_RENUT_HOOK(sub_82097C40, D3DVolume_GetDesc_hook);
-BANJO_RENUT_HOOK(sub_820964F0, Get2DSurfaceDesc);
-BANJO_RENUT_HOOK(sub_82096588, Get3DSurfaceDesc);
-BANJO_RENUT_HOOK(sub_82096628, LevelLayout_hook);
-BANJO_RENUT_HOOK(sub_82096780, SubresourceLayout_hook);
+BANJO_RENUT_HOOK(sub_820964F0, GetTextureDimensions_hook);
+BANJO_RENUT_HOOK(sub_82096588, GetGpuTextureDimensions_hook);
+BANJO_RENUT_HOOK(sub_82096628, GetMipTailLevelOffsetCoords_hook);
+BANJO_RENUT_HOOK(sub_82096780, LevelLayout_hook);
 BANJO_RENUT_HOOK(sub_82097830, D3DBaseTexture_GetLevelCount_hook);
 BANJO_RENUT_HOOK(sub_82097840, D3DTexture_GetSurfaceLevel_hook);
 BANJO_RENUT_HOOK(sub_82097920, D3DDevice_CreateTexture_hook);
@@ -1756,6 +1768,12 @@ BANJO_RENUT_HOOK(sub_82096050, AlignTextureDimensions_hook);
 BANJO_RENUT_HOOK(sub_82096170, FindTextureSize_hook);
 namespace {
 [[maybe_unused]] const void *const kUnusedResourceHooks[] = {
+    (const void *)&LockResource_hook,
+    (const void *)&LockResource_mw3_hook,
+    (const void *)&D3D_LockSurface_hook,
+    (const void *)&D3D_Lock2DSurface_hook,
+    (const void *)&D3D_Lock3DSurface_hook,
+    (const void *)&D3DSurface_LockRect_hook,
     (const void *)&D3DVertexBuffer_Unlock_hook,
     (const void *)&D3DSurface_UnlockRect_hook,
     (const void *)&D3DVertexBuffer_Lock_hook,
@@ -1770,8 +1788,5 @@ namespace {
     (const void *)&D3DVolumeTexture_GetVolumeLevel_hook,
     (const void *)&D3DDevice_CreateVertexBuffer_hook,
     (const void *)&D3DDevice_CreateIndexBuffer_hook,
-    (const void *)&GetMipTailLevelOffsetCoords_hook,
-    (const void *)&GetTextureDimensions_hook,
-    (const void *)&GetGpuTextureDimensions_hook,
 };
 }  // namespace

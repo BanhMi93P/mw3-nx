@@ -375,6 +375,7 @@ void D3DDevice_SetDepthStencilSurface_hook(u32 device, u32 surface) {
 
 // void D3D::SetSurfaceInfo(CDevice*, D3DSurface*) [0x82248F20]
 void D3D_SetSurfaceInfo_hook(u32 device, u32 surface) {
+  NoteSurfaceHeader(surface);
   native::SetSurfaceInfo(native::DeviceAt(device), surface);
 }
 

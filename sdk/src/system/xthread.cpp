@@ -488,7 +488,24 @@ X_STATUS XThread::Create() {
   REXSYS_NOISY_DEBUG("XThread{:08X} ({:X}) Stack: {:08X}-{:08X}", handle(), thread_id_,
                      stack_limit_, stack_base_);
 
-  uint8_t cpu_index = GetFakeCpuNumber(static_cast<uint8_t>(creation_params_.creation_flags >> 24));
+  const uint8_t proc_mask = static_cast<uint8_t>(creation_params_.creation_flags >> 24);
+  uint8_t cpu_index;
+  if (proc_mask) {
+    cpu_index = GetFakeCpuNumber(proc_mask);
+  } else if (main_thread_) {
+    // On Xbox 360, the title's main thread always starts on hardware thread 0.
+    // Round-robining it after host threads placed Main XThread on CPU 4, where
+    // MW3's g_physThreadSlotTable[4] is -1 and dxQuickStepper overwrote ODE
+    // world3_bodies at 0x83651F60+.
+    cpu_index = 0;
+  } else if (guest_thread_) {
+    // On Xbox 360, child threads created without an explicit processor mask stay
+    // on their parent's hardware thread until XSetThreadProcessor moves them.
+    auto* parent = XThread::IsInThread() ? XThread::GetCurrentThread() : nullptr;
+    cpu_index = (parent && parent->is_guest_thread()) ? parent->active_cpu() : 0;
+  } else {
+    cpu_index = GetFakeCpuNumber(0);
+  }
 
   // Initialize the KTHREAD object.
   InitializeGuestObject();

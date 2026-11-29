@@ -38,15 +38,15 @@
 #endif
 
 // renut-ultimate (2026-11-16, port 145; tw2de_nx's of 2026-10-22, ON at the user's word: "port the speed ups as on by default").
-// Port 174 (from rehatched-nx): see CapturedHeaderVa. Accuracy, so off by default; a game that re-points headers turns it
-// on in its toml, with banjo_renut_chain_reuse and banjo_deko3d_scanout_handover off (both read the live header:
-// rehatched-nx turned them off for Angry Birds).
-REXCVAR_DEFINE_BOOL(banjo_renut_all_surface_headers, false, "Banjo/Renut",
+// Port 174 (from rehatched-nx): see CapturedHeaderVa. Enabled by default for MW3 because it mutates heap surface
+// 401B14F0's ColorInfo in place across DoF and Bloom passes on the game thread; SurfaceDescWords, TargetsReuse, and
+// FastDrawLocked honor ResolveSurfaceDescLocked and restore drifted color_info_word, keeping banjo_renut_chain_reuse on.
+REXCVAR_DEFINE_BOOL(banjo_renut_all_surface_headers, true, "Banjo/Renut",
                     "From rehatched-nx: the header of every bound surface (not only those on the stack, "
                     "blur_renut_stack_surface_headers) is kept as the game bound it, with each draw, clear and resolve, "
-                    "and the render thread reads that (a game that re-points a heap header between EDRAM views drew to "
-                    "the wrong view). Pair it with banjo_renut_chain_reuse and banjo_deko3d_scanout_handover off. "
-                    "false: a heap header is read as it is when the render thread gets to it, as before")
+                    "and the render thread reads that (enabled by default for MW3, which mutates heap surface "
+                    "401B14F0's ColorInfo in place across DoF/Bloom passes; TargetsReuse/FastDrawLocked keep "
+                    "banjo_renut_chain_reuse working safely). false: a heap header is read live at replay time")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(banjo_renut_keep_unused_targets, true, "Banjo/Renut",
                     "tw2de_nx: a render target no surface uses any more is kept for 250 ms for a surface that takes the "
@@ -1432,13 +1432,17 @@ void CaptureStackHeaders(const u8 *device, StackHeaderSet &out) {
   const u32 vas[5] = {be(d3d::kDeviceOffsetRenderTargets), be(d3d::kDeviceOffsetRenderTargets + 4),
                       be(d3d::kDeviceOffsetRenderTargets + 8), be(d3d::kDeviceOffsetRenderTargets + 12),
                       be(d3d::kDeviceOffsetDepthStencil)};
+  const bool all_headers = AllSurfaceHeadersOn();
+  const bool any_va = vas[0] || vas[1] || vas[2] || vas[3] || vas[4];
+  std::unique_lock<std::mutex> lock;
+  if (all_headers && any_va)
+    lock = std::unique_lock<std::mutex>(g_stack_headers_mutex);
   for (const u32 va : vas) {
     if (!va || !CapturedHeaderVa(va) || out.count >= 5)  // port 174: every bound surface with the key on
       continue;
     // Port 174 (rehatched-nx): with the key on, the header as it was when the surface was bound (NoteSurfaceHeader), as
     // the console's GPU has it.
-    if (AllSurfaceHeadersOn()) {
-      std::lock_guard lock(g_stack_headers_mutex);
+    if (all_headers) {
       if (const auto it = g_stack_headers.find(va); it != g_stack_headers.end()) {
         out.va[out.count] = va;
         out.desc[out.count] = it->second;
@@ -1466,23 +1470,19 @@ void NoteSurfaceHeader(u32 surface_va) {
   g_stack_headers[surface_va] = *desc;
 }
 
-HostSurface *GetHostSurfaceLocked(u32 surface_va) {
+const d3d::SurfaceDesc *ResolveSurfaceDescLocked(u32 surface_va, d3d::SurfaceDesc &scratch) {
   if (!surface_va)
     return nullptr;
-  // Targets made before the first Swap are of the configured scale too.
-  if (!g_resolution_latched)
-    LatchResolutionScaleLocked();
   const auto *desc = GuestPtr<const d3d::SurfaceDesc>(surface_va + sizeof(d3d::Resource));
   if (!desc)
     return nullptr;
-  d3d::SurfaceDesc stack_copy;  // blur-nx (2026-11-10, port 76; its key 215: blur_renut_stack_surface_headers)
   if (CapturedHeaderVa(surface_va) && banjo::renut_gpu::StackSurfaceHeadersOn()) {  // port 174
     bool found = false;
     if (const StackHeaderSet *set = g_replay_stack_headers) {  // the replayed operation's own
       for (u32 i = 0; i < set->count; ++i) {
         if (set->va[i] == surface_va) {
-          stack_copy = set->desc[i];
-          desc = &stack_copy;
+          scratch = set->desc[i];
+          desc = &scratch;
           found = true;
           break;
         }
@@ -1492,8 +1492,8 @@ HostSurface *GetHostSurfaceLocked(u32 surface_va) {
     if (!found && StackVa(surface_va)) {  // a path that captured none: as last bound (counted: none is expected)
       std::lock_guard lock(g_stack_headers_mutex);
       if (const auto it = g_stack_headers.find(surface_va); it != g_stack_headers.end()) {
-        stack_copy = it->second;
-        desc = &stack_copy;
+        scratch = it->second;
+        desc = &scratch;
         static uint64_t fallbacks = 0;
         if (const uint64_t n = ++fallbacks; n <= 4 || (n & (n - 1)) == 0)
           RGPU_WARN("[renut] stack surface {:08X} read with its last bound header: the operation captured none ({} so "
@@ -1501,6 +1501,19 @@ HostSurface *GetHostSurfaceLocked(u32 surface_va) {
       }
     }
   }
+  return desc;
+}
+
+HostSurface *GetHostSurfaceLocked(u32 surface_va) {
+  if (!surface_va)
+    return nullptr;
+  // Targets made before the first Swap are of the configured scale too.
+  if (!g_resolution_latched)
+    LatchResolutionScaleLocked();
+  d3d::SurfaceDesc stack_copy;  // blur-nx (2026-11-10, port 76; its key 215: blur_renut_stack_surface_headers)
+  const auto *desc = ResolveSurfaceDescLocked(surface_va, stack_copy);
+  if (!desc)
+    return nullptr;
 
   const bool memo = banjo::renut_gpu::CpuMemosOn();
   const u32 memo_hash = surface_va * 0x9E3779B1u;
@@ -1584,6 +1597,7 @@ HostSurface *MakeUiTarget(UiTarget &u, HostSurface *scene) {
     ui->size_word = scene->size_word;
     ui->info_word = scene->info_word;
     ui->format_word = scene->format_word;
+    ui->color_info_word = scene->color_info_word;
     return ui;
   }
   if (!ui) {
@@ -1596,6 +1610,7 @@ HostSurface *MakeUiTarget(UiTarget &u, HostSurface *scene) {
   ui->size_word = scene->size_word;
   ui->info_word = scene->info_word;
   ui->format_word = scene->format_word;
+  ui->color_info_word = scene->color_info_word;
   ui->width = scene->width;
   ui->height = scene->height;
   ui->scale = g_ui_scale;
@@ -1726,7 +1741,8 @@ HostSurface *GetHostSurfaceSlow(u32 surface_va, const d3d::SurfaceDesc *desc) {
 // bottom) and in Vulkan it is an invalid framebuffer (device lost). The view's target grows once, as for a larger surface over
 // it in GetHostSurfaceSlow, and keeps that size. What it held is lost: the game clears it next.
 HostSurface *GrowDepthToColourLocked(u32 surface_va, HostSurface *depth, uint32_t width, uint32_t height) {
-  const auto *desc = GuestPtr<const d3d::SurfaceDesc>(surface_va + sizeof(d3d::Resource));
+  d3d::SurfaceDesc scratch;
+  const auto *desc = ResolveSurfaceDescLocked(surface_va, scratch);
   if (!desc || FindHostSurfaceLocked(surface_va) != depth)
     return depth;
   const uint32_t min_width = std::max(width, depth->width), min_height = std::max(height, depth->height);
