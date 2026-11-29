@@ -2365,15 +2365,31 @@ inline uint64_t PacketKeyOf(const OpCall &c) {
   return k ? k : 1;
 }
 
-// blur-nx (2026-11-10, port 76; its key 215: blur_renut_stack_surface_headers): the headers recorded with op 'op_index',
-// or nullptr.
+bool StackHeaderSetsEqual(const StackHeaderSet &a, const StackHeaderSet &b) {
+  if (a.count != b.count)
+    return false;
+  for (u32 i = 0; i < a.count; ++i) {
+    if (a.va[i] != b.va[i] || std::memcmp(&a.desc[i], &b.desc[i], sizeof(d3d::SurfaceDesc)) != 0)
+      return false;
+  }
+  return true;
+}
+
+// blur-nx (2026-11-10, port 76; its key 215: blur_renut_stack_surface_headers): the headers active for op 'op_index',
+// or nullptr (stored RLE-compressed in buffer.stack_headers).
 const StackHeaderSet *StackHeadersOf(const HostCommandBuffer &buffer, size_t op_index) {
   const auto &list = buffer.stack_headers;
-  if (list.empty())
+  if (list.empty() || op_index < list.front().first)
     return nullptr;
-  const auto it = std::lower_bound(list.begin(), list.end(), op_index,
-                                   [](const std::pair<u32, StackHeaderSet> &e, size_t i) { return e.first < i; });
-  return it != list.end() && it->first == op_index ? &it->second : nullptr;
+  if (op_index >= list.back().first)
+    return list.back().second.count ? &list.back().second : nullptr;
+  const auto it = std::upper_bound(
+      list.begin(), list.end(), op_index,
+      [](size_t i, const std::pair<u32, StackHeaderSet> &e) { return i < e.first; });
+  if (it == list.begin())
+    return nullptr;
+  const auto &entry = *std::prev(it);
+  return entry.second.count ? &entry.second : nullptr;
 }
 
 Op *NewOp(u32 device_va, OpKind kind, HostCommandBuffer **out_buffer) {
@@ -2453,7 +2469,10 @@ Op *NewOp(u32 device_va, OpKind kind, HostCommandBuffer **out_buffer) {
   {
     StackHeaderSet headers;  // blur-nx (2026-11-10, port 76; its key 215: blur_renut_stack_surface_headers)
     CaptureStackHeaders(bytes, headers);
-    if (headers.count) {
+    const bool push_entry = buffer.stack_headers.empty()
+                                ? (headers.count != 0)
+                                : !StackHeaderSetsEqual(buffer.stack_headers.back().second, headers);
+    if (push_entry) {
       buffer.stack_headers.emplace_back(u32(buffer.ops.size() - 1), headers);
       if (hb_census)  // blur-nx (2026-11-18, the census's #21)
         ::renut::gpu::host_batch::Add(::renut::gpu::host_batch::kOpsStackHeaders);

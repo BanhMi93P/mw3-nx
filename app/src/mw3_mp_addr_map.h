@@ -608,11 +608,13 @@
 #define __imp__sub_8209C770 __imp__sub_820ACAC8
 #define sub_8209C898 sub_820ACBF0  // core:D3D_CDevice_KickOff
 #define __imp__sub_8209C898 __imp__sub_820ACBF0
+#define sub_8209C998 sub_820ACCF0  // core:D3D_CDevice_BlockOnFence
+#define __imp__sub_8209C998 __imp__sub_820ACCF0
 #define sub_8209CA90 sub_820ACDE8  // core:D3DDevice_InsertCallback
 #define __imp__sub_8209CA90 __imp__sub_820ACDE8
-#define sub_8209CD20 sub_820AD0D0  // core:D3D_CDevice_BlockOnFence
+#define sub_8209CD20 sub_820AD0D0  // core:D3DDevice_BlockUntilIdle
 #define __imp__sub_8209CD20 __imp__sub_820AD0D0
-#define sub_8209CDA0 sub_820AD150  // core:D3DDevice_BlockUntilIdle
+#define sub_8209CDA0 sub_820AD150  // core:D3DDevice_InsertFence
 #define __imp__sub_8209CDA0 __imp__sub_820AD150
 #define sub_8209CDD8 sub_820AD188  // core:D3DDevice_IsFencePending
 #define __imp__sub_8209CDD8 __imp__sub_820AD188

@@ -20,15 +20,18 @@ banjo_renut_stream_redeem = true
 blur_renut_wipe_overwritten = true
 banjo_renut_kick_reuse = true
 banjo_renut_exact_streams = true
-banjo_renut_whole_buffers = false
+banjo_renut_whole_buffers = true
+banjo_renut_stream_cache_mb = 96
+banjo_renut_whole_over_cap_mb = 16
+banjo_renut_whole_max_copy_mb = 4
 banjo_renut_draw_counts = false
-banjo_renut_tags_check = 256
+banjo_renut_tags_check = 0
 banjo_deko3d_log_misses = false
 banjo_renut_all_surface_headers = true
 
 # ARM64 memory-ordering & IO safety
 blur_guest_cas_relaxed = false
-blur_guest_fences_split = false
+blur_guest_fences_split = true
 
 # Latency, pacing & allocator safety
 banjo_async_present = true
@@ -42,7 +45,7 @@ audio_xma_kick_without_lock = false
 banjo_xma_frame_cache = true
 
 # CPU core pinning & synchronization tuning (keep core 1 clear for render thread, core 3 for system/audio)
-switch_thread_cores = "Main XThread=0x1,Server=0x4,Backend=0x5,Worker0=0x5,Worker1=0x5,Worker2=0x4,Database=0x8,Stream=0x8,XMA Decoder=0x8,Audio Worker=0x8"
+switch_thread_cores = "Main XThread=0x1,Server=0x4,Backend=0x5,Worker0=0x5,Worker1=0x5,Worker2=0x4,Database=0x8,Stream=0x8,XMA Decoder=0x8,Audio Worker=0x8,Cinematic=0x5,XThread=0x5"
 switch_thread_priorities = "Main XThread=0x39,Server=0x39,Backend=0x3A,Worker0=0x3A,Worker1=0x3A,Worker2=0x3B,Database=0x3B,Stream=0x3B"
 switch_yield_backoff_exempt = ""
 kernel_critsec_spin = 128

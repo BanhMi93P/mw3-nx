@@ -598,6 +598,22 @@ u32 KickOff_hook(u32 device_va) {
   return device->m_pRing;
 }
 
+// DWORD D3DDevice_InsertFence(D3DDevice*) [SP 0x8209CDA0, MP 0x820AD150]:
+// Reads the device's current FenceTag (+0x2B0C), records it into SwapFenceTag (+0x2B30),
+// kicks off the ring (which queues flush before advancing FenceTag on the render thread),
+// and returns the inserted fence tag.
+u32 D3DDevice_InsertFence_hook(u32 device_va) {
+  auto *bytes = GuestPtr<u8>(device_va);
+  if (!bytes)
+    return 0;
+  const u32 fence =
+      *reinterpret_cast<const be_u32 *>(bytes + d3d::kDeviceOffsetFenceTag);
+  *reinterpret_cast<be_u32 *>(bytes + d3d::kDeviceOffsetSwapFenceTag) = fence;
+  native::DeviceAt(device_va).Touch(d3d::kDeviceOffsetSwapFenceTag);
+  KickOff_hook(device_va);
+  return fence;
+}
+
 // void CDevice::KickOffSegment() [0x821DFC08]
 void KickOffSegment_hook(u32 device_va) {
   auto *device = GuestPtr<d3d::Device>(device_va);
@@ -1542,7 +1558,8 @@ BANJO_RENUT_HOOK(sub_820A16E8, D3DDevice_Swap_hook);
 BANJO_RENUT_HOOK(sub_82090C28, D3DDevice_BeginCommandBuffer_hook);
 BANJO_RENUT_HOOK(sub_82091220, D3DDevice_EndCommandBuffer_hook);
 BANJO_RENUT_HOOK(sub_82091640, D3DDevice_RunCommandBuffer_hook);
-BANJO_RENUT_HOOK(sub_8209CD20, BlockOnFence_hook);
+BANJO_RENUT_HOOK(sub_8209C998, BlockOnFence_hook);
+BANJO_RENUT_HOOK(sub_8209CDA0, D3DDevice_InsertFence_hook);
 BANJO_RENUT_HOOK(sub_8209CDD8, IsFencePending_hook);
 namespace {
 [[maybe_unused]] const void *const kUnusedDeviceHooks[] = {

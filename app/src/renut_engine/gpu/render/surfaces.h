@@ -129,6 +129,11 @@ struct HostSurface {
   std::vector<DepthImage::View> handover_views;
   uint32_t handed = 0;
   bool stencil_used = false;
+  bool stencil_whole_clean = false;      // whole stencil filled with stencil_whole_val; no dc&1 draw since
+  u8 stencil_whole_val = 0;
+  bool stencil_last_rect_clean = false;  // stencil_last_rect filled with stencil_last_val; no dc&1 draw since
+  u8 stencil_last_val = 0;
+  plume::RenderRect stencil_last_rect{};
   // banjo-nx (2026-10-28, banjo_renut_clear_repeat; from sa2-nx's sa2_renut_clear_repeat, credit sa2-nx; render/draw.cpp
   // ClearTargets): the last whole clear's values and the image (generation) and writes it left; a whole clear of the same
   // values while these still hold writes nothing new.

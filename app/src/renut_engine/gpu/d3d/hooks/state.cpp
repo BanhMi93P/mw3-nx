@@ -675,7 +675,7 @@ BANJO_RENUT_HOOK(sub_82098DC0, D3DDevice_SetShaderGPRAllocation_hook);
 BANJO_RENUT_HOOK(sub_8209DE18, D3DDevice_SetScreenExtentQueryMode_hook);
 BANJO_RENUT_HOOK(sub_82090770, D3DDevice_UnsetAll_hook);
 BANJO_RENUT_HOOK(sub_820A5368, D3D_ResetAllState_hook);
-BANJO_RENUT_HOOK(sub_8209CDA0, D3DDevice_BlockUntilIdle_hook);
+BANJO_RENUT_HOOK(sub_8209CD20, D3DDevice_BlockUntilIdle_hook);
 BANJO_RENUT_HOOK(sub_82095540, D3DDevice_GetStreamSource_hook);
 BANJO_RENUT_HOOK(sub_82095E68, D3DDevice_SetBlendState_hook);
 BANJO_RENUT_HOOK(sub_82097E18, D3DDevice_GpuBeginShaderConstantF4_hook);
