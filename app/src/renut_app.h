@@ -154,12 +154,27 @@ public:
           bot_warfare.label = "MP Bot Warfare (Offline Bots)";
           bot_warfare.key = "mw3_bot_warfare";
           bot_warfare.help = "Enable Bot Warfare offline MP bots in "
-                             "COD_MW3_MP.nro (restart to apply).";
+                             "COD_MW3_MP.nro (System Link -> Create Match; "
+                             "press D-Pad Down in-game for Bot menu; restart to apply).";
           bot_warfare.restart = true;
           bot_warfare.choices = {{"On", "true", "true"},
                                  {"Off", "false", "false"}};
           bot_warfare.default_choice = 0;
           settings.push_back(std::move(bot_warfare));
+
+          blur::GameMenuDialog::Setting bot_count;
+          bot_count.label = "MP Bot Count (Auto-Fill)";
+          bot_count.key = "mw3_bot_count";
+          bot_count.help = "Auto-fill bots in System Link matches (next match). "
+                           "Press D-Pad Down in-game for full Bot Warfare menu.";
+          bot_count.restart = false;
+          bot_count.choices = {{"Off (Manual Menu)", "0", "0"},
+                               {"5 Bots (3v3)", "5", "5"},
+                               {"7 Bots (4v4)", "7", "7"},
+                               {"11 Bots (6v6)", "11", "11"},
+                               {"17 Bots (9v9)", "17", "17"}};
+          bot_count.default_choice = 3;
+          settings.push_back(std::move(bot_count));
 
           blur::GameMenuDialog::Setting specops_bot;
           specops_bot.label = "Spec Ops Co-op Partner Bot";
@@ -177,6 +192,17 @@ public:
         [this] { return immediate_drawer(); });
     startup_dialog_ = std::make_unique<mw3::MW3StartupDialog>(
         drawer, [this] { return immediate_drawer(); });
+    startup_dialog_->SetExitCallback([this]() {
+      app_context().CallInUIThreadDeferred([this]() {
+#if REX_PLATFORM_SWITCH
+        if (window()) {
+          window()->RequestClose();
+          return;
+        }
+#endif
+        app_context().QuitFromUIThread();
+      });
+    });
 #if !REX_PLATFORM_SWITCH
     path_wizard_ = new PathSetupWizard(drawer);
     drawer->AddDialog(path_wizard_);

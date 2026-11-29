@@ -580,7 +580,15 @@ void ReXApp::LaunchModule() {
       OnGuestThreadExit(main_thread.get());
       REXLOG_INFO("Execution complete");
       if (!shutting_down_.load(std::memory_order_acquire)) {
-        app_context().CallInUIThread([this]() { app_context().QuitFromUIThread(); });
+        app_context().CallInUIThread([this]() {
+#if REX_PLATFORM_SWITCH
+          if (window_) {
+            window_->RequestClose();
+            return;
+          }
+#endif
+          app_context().QuitFromUIThread();
+        });
       }
     });
   });

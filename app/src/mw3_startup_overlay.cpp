@@ -177,14 +177,38 @@ bool ConsumeRelaunchSkipIntroFlag(const fs::path& exe_dir) {
   return found;
 }
 
+std::mutex g_active_dialog_mtx;
+MW3StartupDialog* g_active_dialog = nullptr;
+
 }  // namespace
+
+void RequestModeSwitchNotice() {
+  std::lock_guard lock(g_active_dialog_mtx);
+  if (g_active_dialog) {
+    g_active_dialog->ShowModeSwitchNotice();
+  }
+}
 
 MW3StartupDialog::MW3StartupDialog(rex::ui::ImGuiDrawer* drawer,
                                    std::function<rex::ui::ImmediateDrawer*()> immediate_drawer)
-    : rex::ui::ImGuiDialog(drawer), immediate_drawer_(std::move(immediate_drawer)) {}
+    : rex::ui::ImGuiDialog(drawer), immediate_drawer_(std::move(immediate_drawer)) {
+  std::lock_guard lock(g_active_dialog_mtx);
+  g_active_dialog = this;
+}
 
 MW3StartupDialog::~MW3StartupDialog() {
+  {
+    std::lock_guard lock(g_active_dialog_mtx);
+    if (g_active_dialog == this) {
+      g_active_dialog = nullptr;
+    }
+  }
   Stop();
+}
+
+void MW3StartupDialog::ShowModeSwitchNotice() {
+  mode_switch_open_.store(true, std::memory_order_release);
+  rex::ui::SetGameInputBlocked(true);
 }
 
 void MW3StartupDialog::Stop() {
@@ -194,10 +218,15 @@ void MW3StartupDialog::Stop() {
   }
   installing_tex_.reset();
   intro_tex_.reset();
-  if (stage_ == Stage::kInstalling || stage_ == Stage::kMissingUpdate ||
-      stage_ == Stage::kIntro) {
+  const bool was_blocking = stage_ == Stage::kInstalling || stage_ == Stage::kMissingUpdate ||
+                            stage_ == Stage::kIntro ||
+                            mode_switch_open_.exchange(false, std::memory_order_acq_rel);
+  mode_switch_timer_started_ = false;
+  if (was_blocking) {
     rex::ui::SetGameInputBlocked(false);
-    stage_ = Stage::kDone;
+    if (stage_ != Stage::kIdle) {
+      stage_ = Stage::kDone;
+    }
   }
 }
 
@@ -709,6 +738,11 @@ void MW3StartupDialog::FinishAndResume() {
 }
 
 void MW3StartupDialog::OnDraw(ImGuiIO& io) {
+  if (mode_switch_open_.load(std::memory_order_acquire)) {
+    DrawModeSwitch(io);
+    return;
+  }
+
   if (stage_ == Stage::kInstalling) {
     if (install_finished_.load(std::memory_order_acquire)) {
       if (installer_thread_.joinable()) {
@@ -978,6 +1012,112 @@ void MW3StartupDialog::DrawIntro(ImGuiIO& io) {
   }
   ImGui::End();
   ImGui::PopStyleVar(2);
+}
+
+void MW3StartupDialog::DrawModeSwitch(ImGuiIO& io) {
+  const auto now = std::chrono::steady_clock::now();
+  if (!mode_switch_timer_started_) {
+    mode_switch_opened_at_ = now;
+    mode_switch_timer_started_ = true;
+  }
+  const float elapsed =
+      std::chrono::duration_cast<std::chrono::duration<float>>(now - mode_switch_opened_at_)
+          .count();
+
+  const float W = io.DisplaySize.x > 0.0f ? io.DisplaySize.x : 1280.0f;
+  const float H = io.DisplaySize.y > 0.0f ? io.DisplaySize.y : 720.0f;
+  const float scale = H / 720.0f;
+
+  ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
+  ImGui::SetNextWindowSize(ImVec2(W, H), ImGuiCond_Always);
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+  const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
+                                 ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNav |
+                                 ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoBackground;
+  if (ImGui::Begin("##mw3_mode_switch", nullptr, flags)) {
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->AddRectFilled(ImVec2(0.0f, 0.0f), ImVec2(W, H), IM_COL32(4, 8, 6, 195));
+
+    const float panel_x0 = W * 0.12f;
+    const float panel_x1 = W * 0.88f;
+    const float panel_y0 = H * 0.22f;
+    const float panel_y1 = H * 0.78f;
+    const float pad_x = 30.0f * scale;
+    const float pad_y = 24.0f * scale;
+
+    dl->AddRectFilled(ImVec2(panel_x0, panel_y0), ImVec2(panel_x1, panel_y1),
+                      IM_COL32(10, 18, 12, 242), 14.0f * scale);
+    dl->AddRect(ImVec2(panel_x0, panel_y0), ImVec2(panel_x1, panel_y1),
+                IM_COL32(72, 220, 108, 235), 14.0f * scale, 0, 2.5f * scale);
+
+    ImFont* font = ImGui::GetFont();
+    const float title_sz = 28.0f * scale;
+    const float body_sz = 20.0f * scale;
+    const float hint_sz = 20.0f * scale;
+    const float text_x = panel_x0 + pad_x;
+    const float wrap_w = (panel_x1 - pad_x) - text_x;
+    float y = panel_y0 + pad_y;
+
+#if defined(MW3_BUILD_MP)
+    const char* title = "Singleplayer & Spec Ops (COD_MW3.nro)";
+    const char* msg =
+        "On Nintendo Switch, Campaign and Spec Ops run in COD_MW3.nro\n"
+        "as a separate NRO so Horizon OS memory stays completely stable.\n\n"
+        "Close this app cleanly, then launch COD_MW3.nro from Homebrew Menu.";
+#else
+    const char* title = "Multiplayer Mode (COD_MW3_MP.nro)";
+    const char* msg =
+        "On Nintendo Switch, Multiplayer runs in COD_MW3_MP.nro\n"
+        "as a separate NRO so Horizon OS memory stays completely stable.\n\n"
+        "1. Close this app cleanly and launch COD_MW3_MP.nro from Homebrew Menu.\n"
+        "2. Go to System Link -> Create Match -> Start Match.\n"
+        "3. Bots auto-fill automatically (adjust count in + and - menu),\n"
+        "   or press D-Pad Down in-game to open the Bot Warfare menu.";
+#endif
+    dl->AddText(font, title_sz, ImVec2(text_x, y), IM_COL32(140, 250, 155, 255), title);
+    y += title_sz + 18.0f * scale;
+    dl->AddLine(ImVec2(text_x, y - 6.0f * scale), ImVec2(panel_x1 - pad_x, y - 6.0f * scale),
+                IM_COL32(72, 220, 108, 120), 1.5f * scale);
+    y += 8.0f * scale;
+
+    dl->AddText(font, body_sz, ImVec2(text_x, y), IM_COL32(232, 245, 236, 255), msg, nullptr,
+                wrap_w);
+
+    const char* hint = "[A] Close App Cleanly      |      [B] Back to Title Menu";
+    dl->AddText(font, hint_sz, ImVec2(text_x, panel_y1 - pad_y - hint_sz),
+                IM_COL32(255, 228, 130, 250), hint);
+  }
+  ImGui::End();
+  ImGui::PopStyleVar(2);
+
+  if (elapsed < 0.25f) {
+    return;
+  }
+
+  const ImGuiKey confirm =
+      io.ConfigNavSwapGamepadButtons ? ImGuiKey_GamepadFaceRight : ImGuiKey_GamepadFaceDown;
+  const ImGuiKey cancel =
+      io.ConfigNavSwapGamepadButtons ? ImGuiKey_GamepadFaceDown : ImGuiKey_GamepadFaceRight;
+
+  if (ImGui::IsKeyPressed(confirm) || ImGui::IsKeyPressed(ImGuiKey_Enter)) {
+    mode_switch_open_.store(false, std::memory_order_release);
+    mode_switch_timer_started_ = false;
+    renut::gpu::OverlayDrawer::ClearLatest();
+    if (on_exit_) {
+      on_exit_();
+    } else if (on_cancel_) {
+      on_cancel_();
+    }
+    return;
+  }
+
+  if (ImGui::IsKeyPressed(cancel) || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+    mode_switch_open_.store(false, std::memory_order_release);
+    mode_switch_timer_started_ = false;
+    renut::gpu::OverlayDrawer::ClearLatest();
+    rex::ui::SetGameInputBlocked(false);
+  }
 }
 
 }  // namespace mw3

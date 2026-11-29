@@ -12,6 +12,7 @@
 // Disable warnings about unused parameters for kernel functions
 #pragma GCC diagnostic ignored "-Wunused-parameter"
 
+#include <atomic>
 #include <cstring>
 
 #if REX_PLATFORM_MAC
@@ -493,10 +494,17 @@ u32 NetDll_XNetInAddrToXnAddr_entry(u32 caller, mapped_void in_addr, ppc_ptr_t<X
   return 1;
 }
 
+// banjo-nx: the game's own sockets (Xbox Live / system link) open host sockets, and a listening one makes
+// Windows Firewall ask for permission on every new build. With guest_network = false socket() fails with
+// WSAENETDOWN, as on a console with no network cable, and nothing is ever opened on the host.
+REXCVAR_DEFINE_BOOL(guest_network, false, "Kernel",
+                    "Let the game open network sockets (Xbox Live / system link). false = no network, as with the "
+                    "cable unplugged");
+
 // https://www.google.com/patents/WO2008112448A1?cl=en
 // Reserves a port for use by system link
 u32 NetDll_XNetSetSystemLinkPort_entry(u32 caller, u32 port) {
-  return 1;
+  return (REXCVAR_GET(guest_network) || REXCVAR_GET(net_offline_sockets)) ? 0 : 1;
 }
 
 // https://github.com/ILOVEPIE/Cxbx-Reloaded/blob/master/src/CxbxKrnl/EmuXOnline.h#L39
@@ -509,6 +517,11 @@ struct XEthernetStatus {
 };
 
 u32 NetDll_XNetGetEthernetLinkStatus_entry(u32 caller) {
+  if (REXCVAR_GET(guest_network) || REXCVAR_GET(net_offline_sockets)) {
+    return XEthernetStatus::XNET_ETHERNET_LINK_ACTIVE |
+           XEthernetStatus::XNET_ETHERNET_LINK_100MBPS |
+           XEthernetStatus::XNET_ETHERNET_LINK_FULL_DUPLEX;
+  }
   return 0;
 }
 
@@ -562,7 +575,51 @@ u32 NetDll_XNetQosRelease_entry(u32 caller, ppc_ptr_t<XNQOS> qos) {
 
 u32 NetDll_XNetQosListen_entry(u32 caller, mapped_void id, mapped_void data, u32 data_size, u32 r7,
                                u32 flags) {
-  return X_ERROR_FUNCTION_FAILED;
+  return (REXCVAR_GET(guest_network) || REXCVAR_GET(net_offline_sockets)) ? 0
+                                                                          : X_ERROR_FUNCTION_FAILED;
+}
+
+u32 NetDll_XNetQosGetListenStats_entry(u32 caller, mapped_void xnkid_ptr, mapped_void stats_ptr) {
+  if (stats_ptr) {
+    auto* raw = static_cast<uint8_t*>(static_cast<void*>(stats_ptr));
+    uint32_t struct_size = rex::memory::load_and_swap<uint32_t>(raw);
+    if (struct_size < 4 || struct_size > 64) {
+      struct_size = 28;
+    }
+    std::memset(raw + 4, 0, struct_size - 4);
+  }
+  return 0;
+}
+
+u32 NetDll_XNetCreateKey_entry(u32 caller, mapped_void xnkid_ptr, mapped_void xnkey_ptr) {
+  static std::atomic<uint64_t> s_next_key{1};
+  const uint64_t id = s_next_key.fetch_add(1, std::memory_order_relaxed);
+  if (xnkid_ptr) {
+    auto* kid = static_cast<uint8_t*>(static_cast<void*>(xnkid_ptr));
+    kid[0] = 0x0A;
+    kid[1] = 0x52;
+    kid[2] = 0x58;
+    kid[3] = static_cast<uint8_t>((id >> 32) & 0xFFu);
+    kid[4] = static_cast<uint8_t>((id >> 24) & 0xFFu);
+    kid[5] = static_cast<uint8_t>((id >> 16) & 0xFFu);
+    kid[6] = static_cast<uint8_t>((id >> 8) & 0xFFu);
+    kid[7] = static_cast<uint8_t>(id & 0xFFu);
+  }
+  if (xnkey_ptr) {
+    auto* key = static_cast<uint8_t*>(static_cast<void*>(xnkey_ptr));
+    for (int i = 0; i < 16; ++i) {
+      key[i] = static_cast<uint8_t>(0x5Au ^ ((id + static_cast<uint64_t>(i) * 19u) & 0xFFu));
+    }
+  }
+  return 0;
+}
+
+u32 NetDll_XNetRegisterKey_entry(u32 caller, mapped_void xnkid_ptr, mapped_void xnkey_ptr) {
+  return 0;
+}
+
+u32 NetDll_XNetUnregisterKey_entry(u32 caller, mapped_void xnkid_ptr) {
+  return 0;
 }
 
 u32 NetDll_inet_addr_entry(mapped_string addr_ptr) {
@@ -580,13 +637,6 @@ u32 NetDll_inet_addr_entry(mapped_string addr_ptr) {
 
   return rex::byte_swap(addr);
 }
-
-// banjo-nx: the game's own sockets (Xbox Live / system link) open host sockets, and a listening one makes
-// Windows Firewall ask for permission on every new build. With guest_network = false socket() fails with
-// WSAENETDOWN, as on a console with no network cable, and nothing is ever opened on the host.
-REXCVAR_DEFINE_BOOL(guest_network, false, "Kernel",
-                    "Let the game open network sockets (Xbox Live / system link). false = no network, as with the "
-                    "cable unplugged");
 
 u32 NetDll_socket_entry(u32 caller, u32 af, u32 type, u32 protocol) {
   // port 55: net_offline_sockets gives the game sockets without a host socket (XSocket::Initialize) instead.
@@ -1051,7 +1101,7 @@ REX_EXPORT_STUB(__imp__NetDll_XHttpShutdown);
 REX_EXPORT_STUB(__imp__NetDll_XHttpStartup);
 REX_EXPORT_STUB(__imp__NetDll_XHttpWriteData);
 REX_EXPORT_STUB(__imp__NetDll_XNetConnect);
-REX_EXPORT_STUB(__imp__NetDll_XNetCreateKey);
+REX_EXPORT(__imp__NetDll_XNetCreateKey, rex::kernel::xam::NetDll_XNetCreateKey_entry)
 REX_EXPORT_STUB(__imp__NetDll_XNetDnsReverseLookup);
 REX_EXPORT_STUB(__imp__NetDll_XNetDnsReverseRelease);
 REX_EXPORT_STUB(__imp__NetDll_XNetGetBroadcastVersionStatus);
@@ -1059,16 +1109,17 @@ REX_EXPORT_STUB(__imp__NetDll_XNetGetConnectStatus);
 REX_EXPORT_STUB(__imp__NetDll_XNetGetSystemLinkPort);
 REX_EXPORT_STUB(__imp__NetDll_XNetGetXnAddrPlatform);
 REX_EXPORT_STUB(__imp__NetDll_XNetInAddrToServer);
-REX_EXPORT_STUB(__imp__NetDll_XNetQosGetListenStats);
+REX_EXPORT(__imp__NetDll_XNetQosGetListenStats,
+           rex::kernel::xam::NetDll_XNetQosGetListenStats_entry)
 REX_EXPORT_STUB(__imp__NetDll_XNetQosLookup);
-REX_EXPORT_STUB(__imp__NetDll_XNetRegisterKey);
+REX_EXPORT(__imp__NetDll_XNetRegisterKey, rex::kernel::xam::NetDll_XNetRegisterKey_entry)
 REX_EXPORT_STUB(__imp__NetDll_XNetReplaceKey);
 REX_EXPORT_STUB(__imp__NetDll_XNetServerToInAddr);
 REX_EXPORT_STUB(__imp__NetDll_XNetSetOpt);
 REX_EXPORT_STUB(__imp__NetDll_XNetStartupEx);
 REX_EXPORT_STUB(__imp__NetDll_XNetTsAddrToInAddr);
 REX_EXPORT_STUB(__imp__NetDll_XNetUnregisterInAddr);
-REX_EXPORT_STUB(__imp__NetDll_XNetUnregisterKey);
+REX_EXPORT(__imp__NetDll_XNetUnregisterKey, rex::kernel::xam::NetDll_XNetUnregisterKey_entry)
 REX_EXPORT_STUB(__imp__NetDll_XmlDownloadContinue);
 REX_EXPORT_STUB(__imp__NetDll_XmlDownloadGetParseTime);
 REX_EXPORT_STUB(__imp__NetDll_XmlDownloadGetReceivedDataSize);

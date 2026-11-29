@@ -100,4 +100,5 @@ license_mask = 4294967295
 input_xbox_layout = false
 input_menu_combo = "PLUS+MINUS"
 mw3_bot_warfare = true
+mw3_bot_count = 11
 mw3_specops_ally_bot = true

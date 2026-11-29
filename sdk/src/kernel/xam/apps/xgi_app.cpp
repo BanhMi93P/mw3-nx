@@ -115,6 +115,49 @@ X_HRESULT XgiApp::DispatchMessageSync(uint32_t message, uint32_t buffer_ptr,
           "{:08X})",
           session_ptr, flags, num_slots_public, num_slots_private, user_xuid, session_info_ptr,
           nonce_ptr);
+
+      // Populate XSESSION_INFO (60 bytes: 8B XNKID + 36B XNADDR + 16B XNKEY) and session nonce
+      // so offline/System Link titles (e.g. IW5/MW3 Session_CreateComplete) receive a valid
+      // non-zero sessionID instead of failing with XBOXLIVE_LIVEERROR.
+      static std::atomic<uint64_t> s_next_session_id{1};
+      const uint64_t sid = s_next_session_id.fetch_add(1, std::memory_order_relaxed);
+      if (session_info_ptr && memory_->LookupHeap(session_info_ptr) &&
+          memory_->LookupHeap(session_info_ptr + 59)) {
+        uint8_t* info = memory_->TranslateVirtual(session_info_ptr);
+        bool id_zero = true;
+        for (int i = 0; i < 8; ++i) {
+          if (info[i] != 0) {
+            id_zero = false;
+            break;
+          }
+        }
+        if ((flags & 0x1u) || id_zero) {
+          // Non-zero System Link XNKID (high 3 bits 000 = XNKID_SYSTEM_LINK).
+          info[0] = 0x0A;
+          info[1] = 0x52;
+          info[2] = 0x58;
+          info[3] = static_cast<uint8_t>((sid >> 32) & 0xFFu);
+          info[4] = static_cast<uint8_t>((sid >> 24) & 0xFFu);
+          info[5] = static_cast<uint8_t>((sid >> 16) & 0xFFu);
+          info[6] = static_cast<uint8_t>((sid >> 8) & 0xFFu);
+          info[7] = static_cast<uint8_t>(sid & 0xFFu);
+          // Host XNADDR (36 bytes at +8): loopback 127.0.0.1 + non-zero MAC (matches XNetGetTitleXnAddr).
+          std::memset(info + 8, 0, 36);
+          info[8] = 127;
+          info[9] = 0;
+          info[10] = 0;
+          info[11] = 1;
+          std::memset(info + 18, 0xCC, 6);
+          // Non-zero 16-byte XNKEY at +44.
+          for (int i = 0; i < 16; ++i) {
+            info[44 + i] = static_cast<uint8_t>(0xA5u ^ ((sid + static_cast<uint64_t>(i) * 17u) & 0xFFu));
+          }
+        }
+      }
+      if (nonce_ptr && memory_->LookupHeap(nonce_ptr) && memory_->LookupHeap(nonce_ptr + 7)) {
+        const uint64_t nonce = 0x5245584E4F4E0000ull | (sid & 0xFFFFull);
+        memory::store_and_swap<uint64_t>(memory_->TranslateVirtual(nonce_ptr), nonce);
+      }
       return X_E_SUCCESS;
     }
     case 0x000B0011: {

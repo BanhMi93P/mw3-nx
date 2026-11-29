@@ -34,13 +34,7 @@
 #if defined(__SWITCH__)
 #include <algorithm>
 #include <cctype>
-#include <pthread.h>
-#include <unistd.h>
 #include <cstdio>
-#include "../../core/threading_switch.h"
-extern "C" unsigned int svcSetThreadActivity(unsigned int handle, unsigned int paused);
-// libnx: the next homebrew to load once this one exits (the homebrew loader), and this NRO's own argv.
-extern "C" unsigned int envSetNextLoad(const char* path, const char* argv);
 extern "C" char** __system_argv;
 #endif
 
@@ -392,31 +386,16 @@ void XamLoaderLaunchTitle_entry(mapped_string raw_name_ptr, u32 flags) {
   }
 
   if (!target_nro.empty()) {
-    if (FILE* f = std::fopen(RelaunchFile().c_str(), "wb")) {
-      if (loader_data.launch_data_present && !loader_data.launch_data.empty()) {
-        std::fwrite(loader_data.launch_data.data(), 1, loader_data.launch_data.size(), f);
-      }
-      std::fclose(f);
-    }
-    const std::string skip_flag = SwitchNroDir() + "relaunch_skip_intro";
-    if (FILE* f = std::fopen(skip_flag.c_str(), "wb")) {
-      std::fputc('1', f);
-      std::fclose(f);
-    }
-    envSetNextLoad(target_nro.c_str(), target_nro.c_str());
-    const RexSwitchHandle self = RexSwitchHandleFor(pthread_self());
-    auto threads = REX_KERNEL_OBJECTS()->GetObjectsByType<rex::system::XThread>();
-    uint32_t paused = 0;
-    for (auto& thread : threads) {
-      if (!thread->thread()) continue;
-      const RexSwitchHandle handle =
-          RexSwitchHandleFor(reinterpret_cast<pthread_t>(thread->thread()->native_handle()));
-      if (handle == REX_SWITCH_INVALID_HANDLE || handle == self) continue;
-      if (svcSetThreadActivity(handle, 1) == 0) ++paused;
-    }
-    REXKRNL_INFO("[loader] paused {} threads, switching NRO -> {}", paused, target_nro);
+    // Returning to nx-hbloader via envSetNextLoad + _exit(0) from a guest XThread crashes
+    // Horizon OS because libnx does not run .fini_array and ~35 host threads (UI, deko3d,
+    // audio, TimerQueue) plus ~1.7 GB of mapped guest RAM / nvMap GPU pools outlive the NRO.
+    // Terminate the title cleanly via ReXApp::OnClosing (__nx_applet_exit_mode = 1 ->
+    // ISelfController::Exit) so the user can launch the target NRO safely from Homebrew Menu.
+    REXKRNL_INFO(
+        "[loader] Switch cross-NRO launch '{}' -> '{}' cannot use _exit(0) safely; terminating "
+        "cleanly via ReXApp::OnClosing",
+        target_name, target_nro);
     rex::FlushLogging();
-    _exit(0);
   }
 #endif
 

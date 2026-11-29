@@ -23,6 +23,8 @@ class ImmediateTexture;
 
 namespace mw3 {
 
+void RequestModeSwitchNotice();
+
 class MW3StartupDialog final : public rex::ui::ImGuiDialog {
  public:
   MW3StartupDialog(rex::ui::ImGuiDrawer* drawer,
@@ -33,11 +35,13 @@ class MW3StartupDialog final : public rex::ui::ImGuiDialog {
              std::function<void(rex::PathConfig)> on_done,
              std::function<void()> on_cancel = nullptr,
              bool skip_intro = false);
+  void SetExitCallback(std::function<void()> on_exit) { on_exit_ = std::move(on_exit); }
+  void ShowModeSwitchNotice();
   void Stop();
 
   bool WantsFrame() const override {
     return stage_ == Stage::kInstalling || stage_ == Stage::kMissingUpdate ||
-           stage_ == Stage::kIntro;
+           stage_ == Stage::kIntro || mode_switch_open_.load(std::memory_order_acquire);
   }
 
  protected:
@@ -74,12 +78,17 @@ class MW3StartupDialog final : public rex::ui::ImGuiDialog {
   void DrawInstalling(ImGuiIO& io);
   void DrawMissingUpdate(ImGuiIO& io);
   void DrawIntro(ImGuiIO& io);
+  void DrawModeSwitch(ImGuiIO& io);
 
   std::function<rex::ui::ImmediateDrawer*()> immediate_drawer_;
   rex::PathConfig paths_{};
   std::function<void(rex::PathConfig)> on_done_;
   std::function<void()> on_cancel_;
+  std::function<void()> on_exit_;
   bool skip_intro_ = false;
+  std::atomic<bool> mode_switch_open_{false};
+  bool mode_switch_timer_started_ = false;
+  std::chrono::steady_clock::time_point mode_switch_opened_at_{};
 
   Stage stage_ = Stage::kIdle;
 

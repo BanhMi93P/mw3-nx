@@ -9,6 +9,7 @@
 #include <rex/memory/utils.h>
 #include <rex/system/xmemory.h>
 
+#include "mw3_startup_overlay.h"
 #include "renut_engine/gpu/backend/render_thread.h"
 
 namespace {
@@ -188,4 +189,30 @@ REX_HOOK_RAW(sub_8227F3B0) {
   SanitizeOdeWorldJoints(base, ctx.r3.u32);
   __imp__sub_8227F3B0(ctx, base);
 }
+#endif
+
+#if defined(__SWITCH__)
+#ifdef MW3_BUILD_MP
+// UI_StartSingleplayer -> XamLoaderLaunchTitle("default.xex", 0).
+// Intercept both direct entry (0x82172CA8) and tail-call thunk (0x822EE118)
+// before audio/render teardown and show a clean NRO switch modal.
+REX_HOOK_RAW(sub_82172CA8) {
+  REXLOG_INFO(
+      "[MW3] Intercepted MP -> Singleplayer switch on Switch; showing COD_MW3.nro notice");
+  mw3::RequestModeSwitchNotice();
+}
+REX_HOOK_RAW(sub_822EE118) {
+  REXLOG_INFO(
+      "[MW3] Intercepted MP -> Singleplayer switch thunk on Switch; showing COD_MW3.nro notice");
+  mw3::RequestModeSwitchNotice();
+}
+#else
+// UI_StartMultiplayer -> XamLoaderLaunchTitle("default_mp.xex", 0).
+// Intercept before audio/render teardown and show a clean NRO switch modal.
+REX_HOOK_RAW(sub_82123608) {
+  REXLOG_INFO(
+      "[MW3] Intercepted SP -> Multiplayer switch on Switch; showing COD_MW3_MP.nro notice");
+  mw3::RequestModeSwitchNotice();
+}
+#endif
 #endif

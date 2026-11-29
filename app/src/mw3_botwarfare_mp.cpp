@@ -20,6 +20,7 @@
 #include <rex/logging.h>
 
 REXCVAR_DECLARE(bool, mw3_bot_warfare);
+REXCVAR_DECLARE(int32_t, mw3_bot_count);
 
 // Guest functions in default_mp.xex (TU24) called or hooked by Bot Warfare.
 REX_EXTERN(__imp__sub_821EEBF0);  // DB_FindXAssetHeader
@@ -36,6 +37,7 @@ REX_EXTERN(__imp__sub_822CE380);  // SV_CalcPings
 
 // Helpers invoked directly via guest __imp__ (never hooked here, free to inline).
 REX_EXTERN(__imp__sub_8232E100);  // Dvar_FindMalleableVar
+REX_EXTERN(__imp__sub_823303E8);  // Dvar_SetStringByName
 REX_EXTERN(__imp__sub_822BFAB8);  // Scr_AddInt
 REX_EXTERN(__imp__sub_822BFB60);  // Scr_AddUndefined
 REX_EXTERN(__imp__sub_822BFC68);  // Scr_AddString
@@ -288,6 +290,16 @@ void RegisterBuiltin(PPCContext& ctx, uint8_t* base, uint32_t fn_va, uint32_t to
   __imp__sub_822B13E8(ctx, base);
 }
 
+void GuestSetDvarString(PPCContext& ctx, uint8_t* base, std::string_view name,
+                        std::string_view value) {
+  GuestStackFrame frame(ctx, 512);
+  const uint32_t name_va = frame.PushString(base, name);
+  const uint32_t val_va = frame.PushString(base, value);
+  ctx.r3.u64 = name_va;
+  ctx.r4.u64 = val_va;
+  __imp__sub_823303E8(ctx, base);
+}
+
 std::filesystem::path ResolveSafeModPath(std::string_view rel_path) {
   std::string clean(rel_path);
   std::replace(clean.begin(), clean.end(), '\\', '/');
@@ -365,7 +377,19 @@ REX_HOOK_RAW(sub_822660E8) {
     RegisterBuiltin(ctx, base, kStubCloseFileVa, kTokenCloseFile);
     RegisterBuiltin(ctx, base, kStubFprintlnVa, kTokenFprintln);
     RegisterBuiltin(ctx, base, kStubFreadlnVa, kTokenFreadln);
-    REXLOG_INFO("[bot_warfare] Registered 5 GSC builtins + addtestclient (18 clients unlocked)");
+    const int32_t bot_count = std::clamp(REXCVAR_GET(mw3_bot_count), 0, kMaxClients - 1);
+    GuestSetDvarString(ctx, base, "bots_main_firstIsHost", "1");
+    if (bot_count > 0) {
+      const std::string count_str = std::to_string(bot_count);
+      GuestSetDvarString(ctx, base, "bots_manage_fill_mode", "1");
+      GuestSetDvarString(ctx, base, "bots_manage_fill", count_str);
+      GuestSetDvarString(ctx, base, "bots_manage_fill_kick", "1");
+    } else {
+      GuestSetDvarString(ctx, base, "bots_manage_fill", "0");
+    }
+    REXLOG_INFO(
+        "[bot_warfare] Registered 5 GSC builtins + addtestclient (18 clients unlocked, auto-fill={} bots)",
+        bot_count);
   }
   ctx.r3.u64 = orig_res;
 }
