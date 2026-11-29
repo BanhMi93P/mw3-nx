@@ -2,10 +2,12 @@
 // Ported from codxenon/iw5-bot-warfare-xenon (v2.4.1-xenon) and codxenon/codxe IW5 TU24 ABI.
 #ifdef MW3_BUILD_MP
 
+#include "mw3_botwarfare_embedded.h"
 #include "mw3_gsc_loader.h"
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <climits>
 #include <cstdint>
 #include <cstdio>
@@ -173,17 +175,35 @@ struct BotMovementInfo {
 std::mutex g_bot_mtx;
 std::array<BotMovementInfo, kMaxClients> g_botai{};
 uint32_t g_bot_port = 0;
-GscOverrideStore g_gsc_store("bot_warfare", __imp__sub_823335F0);
+std::atomic<int32_t> g_applied_bot_count{-1};
+bool g_logged_first_bot_spawn = false;
+GscOverrideStore g_gsc_store("bot_warfare", __imp__sub_823335F0, LookupEmbeddedBotWarfareFile);
 
-constexpr size_t kMaxScriptFiles = 64;
-std::array<std::FILE*, kMaxScriptFiles> g_script_files{};
+struct ScriptFileSlot {
+  std::FILE* fp = nullptr;
+  const uint8_t* mem = nullptr;
+  size_t mem_len = 0;
+  size_t mem_pos = 0;
 
-void CloseAllScriptFiles() {
-  for (auto& fp : g_script_files) {
+  bool IsOpen() const { return fp != nullptr || mem != nullptr; }
+
+  void Reset() {
     if (fp) {
       std::fclose(fp);
       fp = nullptr;
     }
+    mem = nullptr;
+    mem_len = 0;
+    mem_pos = 0;
+  }
+};
+
+constexpr size_t kMaxScriptFiles = 64;
+std::array<ScriptFileSlot, kMaxScriptFiles> g_script_files{};
+
+void CloseAllScriptFiles() {
+  for (auto& slot : g_script_files) {
+    slot.Reset();
   }
 }
 
@@ -350,6 +370,8 @@ REX_HOOK_RAW(sub_82244378) {
     std::lock_guard lock(g_bot_mtx);
     CloseAllScriptFiles();
     ResetBotState();
+    g_applied_bot_count.store(-1, std::memory_order_relaxed);
+    g_logged_first_bot_spawn = false;
     g_gsc_store.Reset(free_scripts != 0);
   }
 }
@@ -369,27 +391,36 @@ REX_HOOK_RAW(sub_822660E8) {
   const uint64_t orig_res = ctx.r3.u64;
 
   if (!p_name && REXCVAR_GET(mw3_bot_warfare)) {
-    std::lock_guard lock(g_bot_mtx);
-    CloseAllScriptFiles();
-    ResetBotState();
-    RegisterBuiltin(ctx, base, kStubAddTestClientVa, kTokenAddTestClient);
-    RegisterBuiltin(ctx, base, kStubOpenFileVa, kTokenOpenFile);
-    RegisterBuiltin(ctx, base, kStubCloseFileVa, kTokenCloseFile);
-    RegisterBuiltin(ctx, base, kStubFprintlnVa, kTokenFprintln);
-    RegisterBuiltin(ctx, base, kStubFreadlnVa, kTokenFreadln);
     const int32_t bot_count = std::clamp(REXCVAR_GET(mw3_bot_count), 0, kMaxClients - 1);
+    std::string mod_dir_str;
+    {
+      std::lock_guard lock(g_bot_mtx);
+      CloseAllScriptFiles();
+      ResetBotState();
+      g_logged_first_bot_spawn = false;
+      mod_dir_str = g_gsc_store.ModDir().string();
+      RegisterBuiltin(ctx, base, kStubAddTestClientVa, kTokenAddTestClient);
+      RegisterBuiltin(ctx, base, kStubOpenFileVa, kTokenOpenFile);
+      RegisterBuiltin(ctx, base, kStubCloseFileVa, kTokenCloseFile);
+      RegisterBuiltin(ctx, base, kStubFprintlnVa, kTokenFprintln);
+      RegisterBuiltin(ctx, base, kStubFreadlnVa, kTokenFreadln);
+    }
     GuestSetDvarString(ctx, base, "bots_main_firstIsHost", "1");
+    GuestSetDvarString(ctx, base, "bots_main_waitForHostTime", "2");
     if (bot_count > 0) {
       const std::string count_str = std::to_string(bot_count);
       GuestSetDvarString(ctx, base, "bots_manage_fill_mode", "1");
       GuestSetDvarString(ctx, base, "bots_manage_fill", count_str);
       GuestSetDvarString(ctx, base, "bots_manage_fill_kick", "1");
     } else {
+      GuestSetDvarString(ctx, base, "bots_manage_fill_mode", "1");
       GuestSetDvarString(ctx, base, "bots_manage_fill", "0");
+      GuestSetDvarString(ctx, base, "bots_manage_fill_kick", "1");
     }
-    REXLOG_INFO(
-        "[bot_warfare] Registered 5 GSC builtins + addtestclient (18 clients unlocked, auto-fill={} bots)",
-        bot_count);
+    g_applied_bot_count.store(bot_count, std::memory_order_relaxed);
+    REXLOG_WARN(
+        "[bot_warfare] Ready: 5 builtins registered, auto-fill={} bots (embedded={} files, sd={})",
+        bot_count, EmbeddedBotWarfareFileCount(), mod_dir_str);
   }
   ctx.r3.u64 = orig_res;
 }
@@ -489,6 +520,8 @@ REX_HOOK_RAW(sub_820D89F0) {
   const int32_t state = GuestRead<int32_t>(base, client_va + kOffClientState);
   const uint32_t gentity_va = GuestRead<uint32_t>(base, client_va + kOffClientGEntity);
   if (state == kConDisconnected || gentity_va < 0x10000u) {
+    REXLOG_WARN("[bot_warfare] addtestclient failed after SV_DirectConnect: slot={} state={} gent=0x{:08X}",
+                client_num, state, gentity_va);
     return;
   }
 
@@ -511,6 +544,12 @@ REX_HOOK_RAW(sub_820D89F0) {
   g_botai[client_num] = BotMovementInfo{};
   g_botai[client_num].melee_charge_ent = kEntityNumNone;
 
+  if (!g_logged_first_bot_spawn) {
+    g_logged_first_bot_spawn = true;
+    REXLOG_WARN("[bot_warfare] Spawned first bot '{}' (slot={}, maxClients={})", bot_name,
+                client_num, max_clients);
+  }
+
   GuestStackFrame frame(ctx, 256);
   ctx.r3.s64 = client_num;
   ctx.r4.u64 = 0;
@@ -528,8 +567,10 @@ REX_HOOK_RAW(sub_820E7820) {
   const std::string mode = GuestScrGetString(ctx, base, 1);
 
   const char* fmode = nullptr;
+  bool is_read = false;
   if (CaseInsensitiveCompare(mode.c_str(), "read") == 0) {
     fmode = "rb";
+    is_read = true;
   } else if (CaseInsensitiveCompare(mode.c_str(), "write") == 0) {
     fmode = "wb";
   } else if (CaseInsensitiveCompare(mode.c_str(), "append") == 0) {
@@ -547,11 +588,20 @@ REX_HOOK_RAW(sub_820E7820) {
 
   int handle = 0;
   for (size_t i = 0; i < kMaxScriptFiles; ++i) {
-    if (!g_script_files[i]) {
+    if (!g_script_files[i].IsOpen()) {
       std::FILE* fp = std::fopen(full_path.string().c_str(), fmode);
       if (fp) {
-        g_script_files[i] = fp;
+        g_script_files[i].fp = fp;
         handle = static_cast<int>(i + 1);
+      } else if (is_read) {
+        const uint8_t* emb_data = nullptr;
+        size_t emb_size = 0;
+        if (LookupEmbeddedBotWarfareFile(rel_name, emb_data, emb_size) && emb_data) {
+          g_script_files[i].mem = emb_data;
+          g_script_files[i].mem_len = emb_size;
+          g_script_files[i].mem_pos = 0;
+          handle = static_cast<int>(i + 1);
+        }
       }
       break;
     }
@@ -567,13 +617,21 @@ REX_HOOK_RAW(sub_820E7A24) {
     return;
   }
   const int32_t handle = GuestScrGetInt(ctx, base, 0);
-  if (handle <= 0 || static_cast<size_t>(handle) > kMaxScriptFiles || !g_script_files[handle - 1]) {
+  if (handle <= 0 || static_cast<size_t>(handle) > kMaxScriptFiles ||
+      !g_script_files[handle - 1].IsOpen()) {
     GuestScrAddInt(ctx, base, 0);
     return;
   }
-  const int res = std::fclose(g_script_files[handle - 1]);
-  g_script_files[handle - 1] = nullptr;
-  GuestScrAddInt(ctx, base, res == 0 ? 1 : 0);
+  auto& slot = g_script_files[handle - 1];
+  int ok = 1;
+  if (slot.fp) {
+    ok = (std::fclose(slot.fp) == 0) ? 1 : 0;
+    slot.fp = nullptr;
+  }
+  slot.mem = nullptr;
+  slot.mem_len = 0;
+  slot.mem_pos = 0;
+  GuestScrAddInt(ctx, base, ok);
 }
 
 // GScr_WriteLine(handle, contents)
@@ -584,12 +642,13 @@ REX_HOOK_RAW(sub_820F26EC) {
     return;
   }
   const int32_t handle = GuestScrGetInt(ctx, base, 0);
-  if (handle <= 0 || static_cast<size_t>(handle) > kMaxScriptFiles || !g_script_files[handle - 1]) {
+  if (handle <= 0 || static_cast<size_t>(handle) > kMaxScriptFiles ||
+      !g_script_files[handle - 1].fp) {
     GuestScrAddInt(ctx, base, 0);
     return;
   }
   const std::string line = GuestScrGetString(ctx, base, 1);
-  const int ok = std::fprintf(g_script_files[handle - 1], "%s\n", line.c_str()) >= 0 ? 1 : 0;
+  const int ok = std::fprintf(g_script_files[handle - 1].fp, "%s\n", line.c_str()) >= 0 ? 1 : 0;
   GuestScrAddInt(ctx, base, ok);
 }
 
@@ -601,16 +660,33 @@ REX_HOOK_RAW(sub_820F2DFC) {
     return;
   }
   const int32_t handle = GuestScrGetInt(ctx, base, 0);
-  if (handle <= 0 || static_cast<size_t>(handle) > kMaxScriptFiles || !g_script_files[handle - 1]) {
+  if (handle <= 0 || static_cast<size_t>(handle) > kMaxScriptFiles ||
+      !g_script_files[handle - 1].IsOpen()) {
     GuestScrAddUndefined(ctx, base);
     return;
   }
+  auto& slot = g_script_files[handle - 1];
   char line[4096];
-  if (!std::fgets(line, sizeof(line), g_script_files[handle - 1])) {
-    GuestScrAddUndefined(ctx, base);
-    return;
+  size_t len = 0;
+  if (slot.fp) {
+    if (!std::fgets(line, sizeof(line), slot.fp)) {
+      GuestScrAddUndefined(ctx, base);
+      return;
+    }
+    len = std::strlen(line);
+  } else {
+    if (slot.mem_pos >= slot.mem_len) {
+      GuestScrAddUndefined(ctx, base);
+      return;
+    }
+    while (slot.mem_pos < slot.mem_len && len + 1 < sizeof(line)) {
+      const char ch = static_cast<char>(slot.mem[slot.mem_pos++]);
+      line[len++] = ch;
+      if (ch == '\n')
+        break;
+    }
+    line[len] = '\0';
   }
-  size_t len = std::strlen(line);
   while (len && (line[len - 1] == '\n' || line[len - 1] == '\r')) {
     line[--len] = '\0';
   }
@@ -840,16 +916,30 @@ REX_HOOK_RAW(sub_822CE380) {
   __imp__sub_822CE380(ctx, base);
   if (!REXCVAR_GET(mw3_bot_warfare))
     return;
+  const uint64_t saved_r3 = ctx.r3.u64;
   const uint32_t clients_va = GuestRead<uint32_t>(base, kVaSvsClients);
   const int32_t max_clients = GetMaxClients(ctx, base);
-  if (clients_va < 0x10000u || max_clients <= 0)
-    return;
-  for (int i = 0; i < max_clients; ++i) {
-    const uint32_t client_va = clients_va + i * kSizeofClientT;
-    if (GuestRead<int32_t>(base, client_va + kOffClientRemoteAddrType) == 0) {
-      GuestWrite<int32_t>(base, client_va + kOffClientPing, 0);
+  if (clients_va >= 0x10000u && max_clients > 0) {
+    for (int i = 0; i < max_clients; ++i) {
+      const uint32_t client_va = clients_va + i * kSizeofClientT;
+      if (GuestRead<int32_t>(base, client_va + kOffClientRemoteAddrType) == 0) {
+        GuestWrite<int32_t>(base, client_va + kOffClientPing, 0);
+      }
     }
   }
+  const int32_t prev = g_applied_bot_count.load(std::memory_order_relaxed);
+  if (prev >= 0) {
+    const int32_t desired = std::clamp(REXCVAR_GET(mw3_bot_count), 0, kMaxClients - 1);
+    if (desired != prev) {
+      g_applied_bot_count.store(desired, std::memory_order_relaxed);
+      const std::string count_str = std::to_string(desired);
+      GuestSetDvarString(ctx, base, "bots_manage_fill_mode", "1");
+      GuestSetDvarString(ctx, base, "bots_manage_fill", count_str);
+      GuestSetDvarString(ctx, base, "bots_manage_fill_kick", "1");
+      REXLOG_WARN("[bot_warfare] Live auto-fill updated: {} -> {} bots", prev, desired);
+    }
+  }
+  ctx.r3.u64 = saved_r3;
 }
 
 #endif  // MW3_BUILD_MP

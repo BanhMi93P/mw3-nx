@@ -22,7 +22,7 @@ namespace mw3::mod {
 
 inline constexpr uint32_t kAssetTypeScriptFile = 0x25;
 inline constexpr uint32_t kPmemSourceScript = 3;
-inline constexpr uint32_t kGscArenaSize = 256u * 1024u;
+inline constexpr uint32_t kGscArenaSize = 384u * 1024u;
 inline constexpr size_t kMaxLoadedScripts = 128;
 
 struct GSCBinHeader {
@@ -151,9 +151,15 @@ inline std::filesystem::path ResolveModDir(std::string_view mod_name) {
 class GscOverrideStore {
  public:
   using PMemAllocFn = void (*)(PPCContext& ctx, uint8_t* base);
+  using EmbeddedLookupFn = bool (*)(std::string_view rel_path,
+                                    const uint8_t*& out_data,
+                                    size_t& out_size);
 
-  explicit GscOverrideStore(std::string mod_name, PMemAllocFn pmem_alloc)
-      : mod_name_(std::move(mod_name)), pmem_alloc_(pmem_alloc) {}
+  explicit GscOverrideStore(std::string mod_name, PMemAllocFn pmem_alloc,
+                            EmbeddedLookupFn embedded_lookup = nullptr)
+      : mod_name_(std::move(mod_name)),
+        pmem_alloc_(pmem_alloc),
+        embedded_lookup_(embedded_lookup) {}
 
   void Reset(bool free_scripts) {
     if (!free_scripts)
@@ -163,11 +169,28 @@ class GscOverrideStore {
     arena_used_ = 0;
   }
 
+  static std::string NormalizeScriptName(std::string_view name) {
+    std::string out;
+    out.reserve(name.size());
+    for (unsigned char c : name) {
+      char ch = (c == '\\') ? '/' : static_cast<char>(std::tolower(c));
+      if (ch == '/' && !out.empty() && out.back() == '/')
+        continue;
+      out.push_back(ch);
+    }
+    while (!out.empty() && out.front() == '/')
+      out.erase(out.begin());
+    if (out.size() > 4 && out.compare(out.size() - 4, 4, ".gsc") == 0)
+      out.erase(out.size() - 4);
+    return out;
+  }
+
   uint32_t FindLoaded(std::string_view name) const {
     if (name.empty())
       return 0;
+    const std::string key = NormalizeScriptName(name);
     for (size_t i = 0; i < loaded_count_; ++i) {
-      if (loaded_[i].name == name)
+      if (loaded_[i].name == key)
         return loaded_[i].script_file_va;
     }
     return 0;
@@ -176,8 +199,13 @@ class GscOverrideStore {
   uint32_t FindOrLoad(PPCContext& ctx, uint8_t* base, std::string_view name) {
     if (name.empty())
       return 0;
-    if (const uint32_t existing = FindLoaded(name))
-      return existing;
+    const std::string key = NormalizeScriptName(name);
+    if (key.empty())
+      return 0;
+    for (size_t i = 0; i < loaded_count_; ++i) {
+      if (loaded_[i].name == key)
+        return loaded_[i].script_file_va;
+    }
     if (loaded_count_ >= kMaxLoadedScripts) {
       REXLOG_WARN("[{}] GSC registry full ({}); skipping '{}'", mod_name_, kMaxLoadedScripts, name);
       return 0;
@@ -186,25 +214,54 @@ class GscOverrideStore {
     if (mod_dir_.empty())
       mod_dir_ = ResolveModDir(mod_name_);
 
-    std::string rel(name);
-    std::replace(rel.begin(), rel.end(), '\\', '/');
-    const std::filesystem::path file_path = mod_dir_ / (rel + ".gscbin");
-
-    std::error_code ec;
-    if (!std::filesystem::is_regular_file(file_path, ec))
-      return 0;
-
-    std::FILE* f = std::fopen(file_path.string().c_str(), "rb");
-    if (!f)
-      return 0;
+    const std::string rel_gscbin = key + ".gscbin";
+    const std::filesystem::path file_path = mod_dir_ / rel_gscbin;
 
     GSCBinHeader hdr{};
-    if (std::fread(&hdr, 1, sizeof(hdr), f) != sizeof(hdr) ||
-        std::memcmp(hdr.magic, "GSC\0", 4) != 0 ||
+    std::FILE* f = nullptr;
+    const uint8_t* emb_data = nullptr;
+    size_t emb_size = 0;
+    const char* source = nullptr;
+
+    std::error_code ec;
+    if (std::filesystem::is_regular_file(file_path, ec)) {
+      f = std::fopen(file_path.string().c_str(), "rb");
+      if (f) {
+        if (std::fread(&hdr, 1, sizeof(hdr), f) != sizeof(hdr)) {
+          std::fclose(f);
+          f = nullptr;
+        } else {
+          source = "disk";
+        }
+      }
+    }
+
+    if (!f && embedded_lookup_ && embedded_lookup_(rel_gscbin, emb_data, emb_size) &&
+        emb_data && emb_size >= sizeof(GSCBinHeader)) {
+      std::memcpy(&hdr, emb_data, sizeof(hdr));
+      if (sizeof(GSCBinHeader) + static_cast<size_t>(hdr.compressed_len) +
+              static_cast<size_t>(hdr.bytecode_len) >
+          emb_size) {
+        REXLOG_ERROR("[{}] Truncated embedded .gscbin: {}", mod_name_, rel_gscbin);
+        return 0;
+      }
+      source = "embedded";
+    }
+
+    if (!source) {
+      if (key == "308") {
+        REXLOG_WARN("[{}] Missing primary hook script '{}' (checked {})", mod_name_, rel_gscbin,
+                    file_path.string());
+      }
+      return 0;
+    }
+
+    if (std::memcmp(hdr.magic, "GSC\0", 4) != 0 ||
         hdr.compressed_len == 0 || hdr.len == 0 || hdr.bytecode_len == 0 ||
         hdr.compressed_len > kGscArenaSize || hdr.bytecode_len > kGscArenaSize) {
-      REXLOG_ERROR("[{}] Invalid .gscbin header: {}", mod_name_, file_path.string());
-      std::fclose(f);
+      REXLOG_ERROR("[{}] Invalid .gscbin header ({}): {}", mod_name_, source, rel_gscbin);
+      if (f)
+        std::fclose(f);
       return 0;
     }
 
@@ -217,16 +274,26 @@ class GscOverrideStore {
 
     if (!sf_va || !name_va || !buf_va || !bc_va) {
       arena_used_ = mark;
-      std::fclose(f);
+      if (f)
+        std::fclose(f);
       return 0;
     }
 
-    const bool read_ok =
-        std::fread(GuestRaw(base, buf_va), 1, hdr.compressed_len, f) == hdr.compressed_len &&
-        std::fread(GuestRaw(base, bc_va), 1, hdr.bytecode_len, f) == hdr.bytecode_len;
-    std::fclose(f);
+    bool read_ok = false;
+    if (f) {
+      read_ok =
+          std::fread(GuestRaw(base, buf_va), 1, hdr.compressed_len, f) == hdr.compressed_len &&
+          std::fread(GuestRaw(base, bc_va), 1, hdr.bytecode_len, f) == hdr.bytecode_len;
+      std::fclose(f);
+    } else {
+      std::memcpy(GuestRaw(base, buf_va), emb_data + sizeof(GSCBinHeader), hdr.compressed_len);
+      std::memcpy(GuestRaw(base, bc_va),
+                  emb_data + sizeof(GSCBinHeader) + hdr.compressed_len, hdr.bytecode_len);
+      read_ok = true;
+    }
+
     if (!read_ok) {
-      REXLOG_ERROR("[{}] Truncated .gscbin payload: {}", mod_name_, file_path.string());
+      REXLOG_ERROR("[{}] Truncated .gscbin payload ({}): {}", mod_name_, source, rel_gscbin);
       arena_used_ = mark;
       return 0;
     }
@@ -243,9 +310,14 @@ class GscOverrideStore {
     GuestWrite<uint32_t>(base, sf_va + 16, buf_va);
     GuestWrite<uint32_t>(base, sf_va + 20, bc_va);
 
-    loaded_[loaded_count_++] = Entry{std::string(name), sf_va};
-    REXLOG_INFO("[{}] Loaded GSC override '{}' ({} B)", mod_name_, name,
-                hdr.compressed_len + hdr.bytecode_len);
+    loaded_[loaded_count_++] = Entry{key, sf_va};
+    if (key == "308") {
+      REXLOG_WARN("[{}] Loaded primary GSC '{}' ({} B, source={})", mod_name_, name,
+                  hdr.compressed_len + hdr.bytecode_len, source);
+    } else {
+      REXLOG_INFO("[{}] Loaded GSC override '{}' ({} B, source={})", mod_name_, name,
+                  hdr.compressed_len + hdr.bytecode_len, source);
+    }
     return sf_va;
   }
 
@@ -289,6 +361,7 @@ class GscOverrideStore {
 
   std::string mod_name_;
   PMemAllocFn pmem_alloc_ = nullptr;
+  EmbeddedLookupFn embedded_lookup_ = nullptr;
   std::filesystem::path mod_dir_;
   std::array<Entry, kMaxLoadedScripts> loaded_{};
   size_t loaded_count_ = 0;

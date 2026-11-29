@@ -194,7 +194,8 @@ set_source_files_properties(src/cpu/banjo_enhancements.cpp PROPERTIES
 
 if(MW3_BUILD_MP)
     set(RENUT_GAME_NAME "Call of Duty: MW3 Multiplayer")
-    set(_mw3_mode_source src/mw3_botwarfare_mp.cpp)
+    set(_mw3_mode_source src/mw3_botwarfare_mp.cpp src/mw3_botwarfare_embedded.cpp)
+    set_source_files_properties(src/mw3_botwarfare_embedded.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
 else()
     set(RENUT_GAME_NAME "Call of Duty: Modern Warfare 3")
     set(_mw3_mode_source src/mw3_specops_bots.cpp)

@@ -165,7 +165,7 @@ public:
           blur::GameMenuDialog::Setting bot_count;
           bot_count.label = "MP Bot Count (Auto-Fill)";
           bot_count.key = "mw3_bot_count";
-          bot_count.help = "Auto-fill bots in System Link matches (next match). "
+          bot_count.help = "Auto-fill bots in System Link matches (updates live in-match). "
                            "Press D-Pad Down in-game for full Bot Warfare menu.";
           bot_count.restart = false;
           bot_count.choices = {{"Off (Manual Menu)", "0", "0"},
