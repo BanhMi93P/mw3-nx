@@ -417,13 +417,12 @@ bool ExtentClean(HostTexture &t, uint64_t proven) {
 uint64_t CheckedHash(const TextureFetch &fetch, HostTexture &t, bool sampled) {
   KnowGuestExtent(fetch, t);
   const bool cards = banjo::renut_gpu::StoreCardsOn();
-  // MW3 BUG-019A: CPU-written tiled textures (notably 3D $model_lighting, 512xHx4) can be updated
-  // anywhere in their guest extent. SampleHash only probes 1,024 bytes (~0.2%), missing updated slots
-  // when store cards catch the write and skipping Upload(). When store cards are active, clean
-  // static textures skip hashing in ~10 ns via ExtentClean; dirty textures (and single-mip 3D
-  // textures even without cards) hash the full extent so t.content_hash / ParkLocked stay consistent.
-  const bool full_hash =
-      !sampled || cards || (fetch.Dimension() == TextureDimension::Tex3D && !t.gpu_written && t.mip_levels == 1);
+  // MW3 BUG-019A: CPU-written single-mip 3D tiled textures (notably $model_lighting, 512xHx4) can be
+  // updated at sparse interior probe slots that SampleHash's 1 KB probes miss. Keep fast SampleHash
+  // for regular 2D/Cube tiled textures and hash the full extent only for linear or single-mip 3D ones.
+  const bool is_dynamic_3d =
+      fetch.Dimension() == TextureDimension::Tex3D && !t.gpu_written && t.mip_levels == 1;
+  const bool full_hash = !sampled || is_dynamic_3d;
   if (cards && ExtentClean(t, t.hash_interval)) {
     t.hash_interval = CardsInterval();
     // The bytes the hash would have read: all of the extent when full_hash, else SampleHash's ends and spans.
@@ -479,12 +478,17 @@ void ReadLevel(const TextureFormatInfo &info, const TextureFetch &fetch, const L
   const uint32_t bpb_log2 = uint32_t(std::countr_zero(gbpb));
   const u32 endian = fetch.Endian();
   const bool is_3d = fetch.Dimension() == TextureDimension::Tex3D;
-  const uint32_t run = is_3d ? 1 : TiledRunBlocks(bpb_log2);
+  const uint32_t run =
+      is_3d ? (bpb_log2 >= 4 ? 1u : std::min(8u, 16u >> bpb_log2)) : TiledRunBlocks(bpb_log2);
 
   // Port 164 (from fnxf_xiii, its note of 2026-11-06): blocks kept as they are are gathered straight into the
   // staging row and swapped there (no row buffer, no second copy); the others through a per-thread row buffer (no
   // allocation per level). The same bytes in the same places.
-  const bool direct = info.conversion == TexelConversion::Copy && hbpb == gbpb;
+  const bool copy_same = info.conversion == TexelConversion::Copy && hbpb == gbpb;
+  // Only gather directly into 'out' when no endian swap is needed. When swapping, gather into the
+  // L1-cached row buffer and stream swapped 64-bit words sequentially once into 'out' — avoiding
+  // catastrophic readbacks from Write-Combined (uncached) upload rings on PC (~380 ms per 2 MB upload).
+  const bool direct = copy_same && (endian & 3) == 0;
   thread_local std::vector<uint8_t> t_row;
   const size_t row_size = size_t(blocks_w) * gbpb;
   if (!direct && t_row.size() < row_size)
@@ -510,9 +514,13 @@ void ReadLevel(const TextureFormatInfo &info, const TextureFetch &fetch, const L
                               size_t(src.x_blocks) * gbpb;
         std::memcpy(row, src.base + offset, row_size);
       }
-      SwapEndian(endian, row, row, row_size);
       if (direct)
         continue;
+      if (copy_same) {
+        SwapEndian(endian, row, out, row_size);
+        continue;
+      }
+      SwapEndian(endian, row, row, row_size);
       if (info.conversion == TexelConversion::Copy)
         std::memcpy(out, row, size_t(blocks_w) * hbpb);
       else if (info.decoded_blocks)
@@ -2227,9 +2235,7 @@ TextureBinding BindTextureLocked(u32 texture_va, const TextureFetch &device_fetc
                 depth_source->guest_va);
     }
     CopyDepthWords(t, *depth_source);
-  } else if (!t.gpu_written &&
-             (t.checked_frame != g_frame ||
-              (t.dimension == TextureDimension::Tex3D && t.mip_levels == 1 && banjo::renut_gpu::StoreCardsOn()))) {
+  } else if (!t.gpu_written && t.checked_frame != g_frame) {
     t.checked_frame = g_frame;
     if (!fetch.Tiled()) {
       RefreshLinearLocked(t, fetch);
