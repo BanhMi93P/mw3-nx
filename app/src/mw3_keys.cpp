@@ -108,4 +108,8 @@ REXCVAR_DEFINE_BOOL(banjo_d3d_native_draw_vertices, false, "MW3/Not built", "PM4
 
 std::atomic<uint64_t> g_banjo_game_frames{0};
 
+REXCVAR_DEFINE_STRING(profile, "default", "MW3/Profile",
+                      "Configuration profile: 'default' or 'safe' (diagnostic fallback)")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
 void RenutSaveConfig() {}

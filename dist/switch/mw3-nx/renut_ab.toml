@@ -1,0 +1,36 @@
+# Call of Duty: Modern Warfare 3 — GPU/Pacing Monitor & A/B Benchmark Preset
+# Copy over COD_MW3.toml ONLY when measuring GPU/shader/pacing telemetry or running A/B sweeps!
+profile = "default"
+language = "english"
+
+# Display & Resolution
+renut_resolution = "720p"
+banjo_renut_render_height_handheld = 720
+banjo_renut_render_height_docked = 720
+banjo_renut_dynamic_resolution = false
+banjo_renut_dynamic_resolution_handheld = false
+banjo_renut_dynamic_resolution_docked = false
+
+# Anti-aliasing
+banjo_renut_smaa = false
+msaa_level = 1
+
+# Controls
+input_xbox_layout = false
+input_joycon_sideways = false
+input_rumble = true
+input_menu_combo = "PLUS+MINUS"
+
+# GPU / Shader / Pacing Monitor
+log_level = "info"
+log_file_writer = true
+renut_gpu_profile = 10.0
+banjo_renut_diag_gpu_shaders = true
+sasrt_gpu_diag_profile_vs = true
+sasrt_deko3d_diag_barriers = true
+banjo_deko3d_log_misses = true
+banjo_show_fps = true
+banjo_show_profiler = true
+banjo_stall_watch_seconds = 10
+switch_perf_count_calls = true
+banjo_ab_target = 0

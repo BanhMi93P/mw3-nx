@@ -15,7 +15,7 @@
 param([switch]$NoCentroid)
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
-$py = "C:\Python314\python.exe"
+$py = (Get-Command python).Source
 $exe = Join-Path $root "app\out\pc\xenos_recomp\build\XenosRecomp\XenosRecomp.exe"
 $common = Join-Path $root "app\thirdparty\reblue-XenosRecomp\XenosRecomp\shader_common.h"
 $dump = Join-Path $root "out\renut_shader_dump"
@@ -24,7 +24,8 @@ $pkg = $(if ($NoCentroid) { "app\out\renut_switch_nocentroid" } else { "app\out\
 if ($NoCentroid) { $env:BANJO_CENTROID = "0" } else { Remove-Item Env:\BANJO_CENTROID -ErrorAction SilentlyContinue }
 $early = Join-Path $work "early_alpha_hlsl"
 $spirv = Join-Path $work "spirv"
-foreach ($d in @($early, $spirv)) { if (Test-Path $d) { Remove-Item -Recurse -Force $d }; New-Item -ItemType Directory -Force $d | Out-Null }
+$renutGpuOut = Join-Path $work "renut_gpu"
+foreach ($d in @($early, $spirv, $renutGpuOut)) { if (Test-Path $d) { Remove-Item -Recurse -Force $d }; New-Item -ItemType Directory -Force $d | Out-Null }
 if (-not (Test-Path $exe)) { throw "no ${exe}: build the PC app with Renut first" }
 # renut-ultimate (port 69, 2026-11-10, blur-nx): "Continue" from here. XenosRecomp writes informational lines to stderr
 # ("fetch lod ..."), which Windows PowerShell makes errors when the output is captured, and "Stop" ended the script at
@@ -38,20 +39,22 @@ Remove-Item Env:\BANJO_HLSL_DUMP_ONLY
 if ($LASTEXITCODE -ne 0) { throw "renut_early_alpha.py failed" }
 $env:BANJO_HLSL_OVERRIDE = $early
 $env:BANJO_DEKO3D_SPIRV_DIR = $spirv
-& $exe $dump (Join-Path $work "shader_cache_deko3d.cpp") $common
+& $exe $dump (Join-Path $renutGpuOut "shader_cache.cpp") $common
 if ($LASTEXITCODE -ne 0) { throw "XenosRecomp (deko3d SPIR-V) failed" }
 Remove-Item Env:\BANJO_HLSL_OVERRIDE; Remove-Item Env:\BANJO_DEKO3D_SPIRV_DIR
 Push-Location $root
 try {
-    & $py tools\deko3d_shaders.py --spirv $spirv --out $work
+    & $py tools\deko3d_shaders.py --spirv $spirv --out $work --no-uam --jobs 14
     if ($LASTEXITCODE -ne 0) { throw "deko3d_shaders.py failed" }
-    & $py tools\deko3d_glsl_opt.py --in (Join-Path $work "glsl") --out (Join-Path $work "glsl_opt")
+    & $py tools\deko3d_glsl_opt.py --in (Join-Path $work "glsl") --out (Join-Path $work "glsl_opt") --jobs 12
     if ($LASTEXITCODE -ne 0) { throw "deko3d_glsl_opt.py failed" }
     & $py tools\deko3d_shader_package.py --glsl (Join-Path $work "glsl_opt") --out $pkg
     if ($LASTEXITCODE -ne 0) { throw "deko3d_shader_package.py failed" }
     if (-not $NoCentroid) {
-        & $py tools\renut_switch_shader_cache.py --pc app\out\pc
+        & $py tools\renut_switch_shader_cache.py --pc $work
         if ($LASTEXITCODE -ne 0) { throw "renut_switch_shader_cache.py failed" }
+        & $py tools\renut_release_shaders.py --glsl (Join-Path $work "glsl_opt") --cache app\out\renut_switch\shader_cache_switch.cpp --out app\out\renut_switch_release
+        if ($LASTEXITCODE -ne 0) { throw "renut_release_shaders.py failed" }
     }
 } finally { Pop-Location; Remove-Item Env:\BANJO_CENTROID -ErrorAction SilentlyContinue }
 Get-ChildItem (Join-Path $root $pkg) | Select-Object Name, Length

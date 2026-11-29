@@ -3269,6 +3269,15 @@ def check_one(item):
     return name, ''
 
 
+def _opt_file(task):
+    src_dir, out_dir, name, passes = task
+    src = open(os.path.join(src_dir, name), encoding='utf-8').read()
+    out = optimise(src, passes, 'frag' if name.startswith('ps_') else 'vert', name[3:19])
+    with open(os.path.join(out_dir, name), 'w', encoding='utf-8', newline='\n') as f:
+        f.write(out)
+    return name
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--in', dest='src')
@@ -3284,11 +3293,19 @@ def main():
             print(f'{name}: {fn.__doc__.split(".")[0].strip()}')
         return 0
     os.makedirs(a.out, exist_ok=True)
+    names = sorted(n for n in os.listdir(a.src) if re.fullmatch(r'(vs|ps)_[0-9A-F]{16}\.glsl', n))
+    if not a.check and a.jobs > 1:
+        import concurrent.futures
+        tasks = [(a.src, a.out, n, a.passes) for n in names]
+        with concurrent.futures.ProcessPoolExecutor(max_workers=a.jobs) as ex:
+            for i, _ in enumerate(ex.map(_opt_file, tasks, chunksize=64)):
+                if (i + 1) % 2000 == 0:
+                    print(f'deko3d_glsl_opt: {i + 1}/{len(names)}', flush=True)
+        print(f'deko3d_glsl_opt: {len(names)} shaders, passes {a.passes} -> {a.out}')
+        return 0
     sources = {}
     texts = {}
-    for name in sorted(os.listdir(a.src)):
-        if not re.fullmatch(r'(vs|ps)_[0-9A-F]{16}\.glsl', name):
-            continue
+    for name in names:
         sources[name] = open(os.path.join(a.src, name), encoding='utf-8').read()
         texts[name] = optimise(sources[name], a.passes, 'frag' if name.startswith('ps_') else 'vert', name[3:19])
     failed = []

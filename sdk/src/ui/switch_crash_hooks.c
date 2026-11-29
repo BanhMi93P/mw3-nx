@@ -120,6 +120,7 @@ static size_t g_rex_stderr_kept;
 static volatile int g_rex_stderr_to_file;
 static int g_rex_stderr_fd = -1;
 static int g_rex_stderr_failed;
+static Mutex g_rex_stderr_mutex;
 
 static int RexStderrFile(void) {
     if (g_rex_stderr_fd < 0 && !g_rex_stderr_failed) {
@@ -158,24 +159,29 @@ static void RexStderrKeep(const char* ptr, size_t len) {
 static ssize_t RexStderrWrite(struct _reent* r, void* fd, const char* ptr, size_t len) {
     (void)r;
     (void)fd;
+    mutexLock(&g_rex_stderr_mutex);
     if (!g_rex_stderr_to_file) {
         RexStderrKeep(ptr, len);
+        mutexUnlock(&g_rex_stderr_mutex);
         return (ssize_t)len;
     }
     const int file = RexStderrFile();
-    if (file < 0) return (ssize_t)len;
-    return write(file, ptr, len);
+    ssize_t written = (file < 0) ? (ssize_t)len : write(file, ptr, len);
+    mutexUnlock(&g_rex_stderr_mutex);
+    return written;
 }
 
 /* sdk/src/core/logging.cpp, once the log levels are known: on (1) when anything is logged. */
 void RexSwitchStderrToFile(int on) {
     if (!on || g_rex_stderr_to_file) return;
-    flockfile(stderr);
-    g_rex_stderr_to_file = 1;
-    const int file = RexStderrFile();
-    if (file >= 0 && g_rex_stderr_kept) write(file, g_rex_stderr_keep, g_rex_stderr_kept);
-    g_rex_stderr_kept = 0;
-    funlockfile(stderr);
+    mutexLock(&g_rex_stderr_mutex);
+    if (!g_rex_stderr_to_file) {
+        g_rex_stderr_to_file = 1;
+        const int file = RexStderrFile();
+        if (file >= 0 && g_rex_stderr_kept) write(file, g_rex_stderr_keep, g_rex_stderr_kept);
+        g_rex_stderr_kept = 0;
+    }
+    mutexUnlock(&g_rex_stderr_mutex);
 }
 
 /* For the crash report: what stderr saw while it was kept in memory (NULL when it goes to rex_stderr.log). Read

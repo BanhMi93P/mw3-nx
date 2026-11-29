@@ -59,7 +59,7 @@ if(REXGLUE_PLATFORM_SWITCH)
     # app/out/renut_switch_release): no translated game shader in the NRO and the shader table without SPIR-V; the game's
     # shaders come from deko3d_glsl.bin beside the NRO, which the web installer makes from the player's files. OFF (the
     # everyday build): every translated shader built in (app/out/renut_switch).
-    option(BANJO_RENUT_RELEASE_SHADERS "Switch: no translated game shader in the NRO (deko3d_glsl.bin beside it)" OFF)
+    option(BANJO_RENUT_RELEASE_SHADERS "Switch: no translated game shader in the NRO (deko3d_glsl.bin beside it)" ON)
     if(BANJO_RENUT_RELEASE_SHADERS)
         set(_banjo_renut_shaders "${CMAKE_SOURCE_DIR}/out/renut_switch_release")
     else()

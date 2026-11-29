@@ -21,6 +21,7 @@ shaders the game makes at runtime, app/out/pc-me/shader_capture, which no instal
 banjo-nx-installer makes the rest from the player's files, read by the NRO from deko3d_glsl.bin beside it).
 """
 import argparse
+import concurrent.futures
 import hashlib
 import os
 import re
@@ -91,9 +92,13 @@ def main():
             subprocess.run([ZSTD, '--train', '-q', f'--maxdict={maxdict}', '-o', dict_path, '-r',
                             fwd(os.path.relpath(a.glsl))], check=True)
             os.makedirs(zdir, exist_ok=True)
-            for i in range(0, len(files), 300):
-                subprocess.run([ZSTD, f'-{a.level}', '-q', '-f', '-D', dict_path, '--output-dir-flat', zdir] +
-                               files[i:i + 300], check=True)
+            batches = [files[i:i + 300] for i in range(0, len(files), 300)]
+            with concurrent.futures.ThreadPoolExecutor(max_workers=8) as ex:
+                list(ex.map(
+                    lambda batch: subprocess.run(
+                        [ZSTD, f'-{a.level}', '-q', '-f', '-D', dict_path, '--output-dir-flat', zdir] + batch,
+                        check=True),
+                    batches))
             dictionary = open(dict_path, 'rb').read()
         entries = []
         data = bytearray()
