@@ -1,0 +1,36 @@
+# mw3-nx (Call of Duty: Modern Warfare 3, Title ID 415608CB, TU24, XDK 2.0.20500)
+# Multiplayer + Bot Warfare (default_mp.xex + default_mp.xexp) ReXGlue codegen configuration.
+
+includes = [
+"config/renut_mp_funcs.toml",
+"config/renut_mp_hooks.toml",
+"overrides_mp.toml",
+]
+
+cr_as_local = true
+ctr_as_local = true
+xer_as_local = true
+reserved_as_local = true
+skip_msr = true
+dform_disp_split = true
+fctiwz_inline = true
+fcti_inline = true
+dcbt_prefetch = true
+rotate_word_shifts = true
+fp_compares_modeless = true
+fp_mode_lookahead = true
+fp_mode_lookahead_past_branch = true
+fp_copy_pairs = true
+fp_copy_forwarding = true
+div_inline = true
+fp_moves_modeless = true
+
+non_volatile_as_local = false
+elide_lr_stores = false
+non_argument_as_local = false
+
+project_name = "renut"
+file_path = "../out/tu24_xex/default_mp.xex"
+out_directory_path = "generated_mp"
+
+[functions]

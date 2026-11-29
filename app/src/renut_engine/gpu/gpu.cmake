@@ -144,9 +144,21 @@ function(renut_xenos_shader_cache TARGET)
     endif()
     set(recomp_prefix "${CMAKE_BINARY_DIR}/xenos_recomp")
     set(recomp_exe "${recomp_prefix}/build/XenosRecomp/XenosRecomp${CMAKE_EXECUTABLE_SUFFIX}")
-    set(recomp_dxil ON)
+    option(RENUT_XENOS_DXIL "Compile DXIL shaders in renut_xenos_shader_cache on Windows" ON)
+    set(recomp_dxil ${RENUT_XENOS_DXIL})
     if(NOT WIN32)
         set(recomp_dxil OFF)
+    endif()
+    if(NOT recomp_dxil)
+        target_compile_definitions(${TARGET} PRIVATE RENUT_NO_DXIL)
+    endif()
+    option(RENUT_REBUILD_SHADERS "Force regenerating Xenos shader cache even if shader_cache.cpp already exists" OFF)
+    set(cache_cpp "${RENUT_GPU_GEN_DIR}/shader_cache.cpp")
+    if(NOT RENUT_REBUILD_SHADERS AND EXISTS "${cache_cpp}" AND EXISTS "${cache_cpp}.spirv.zst")
+        message(STATUS "renut_xenos_shader_cache: reusing existing ${cache_cpp} (set -DRENUT_REBUILD_SHADERS=ON to rebuild)")
+        target_sources(${TARGET} PRIVATE "${cache_cpp}")
+        set_source_files_properties("${cache_cpp}" PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
+        return()
     endif()
 
     ExternalProject_Add(renut_xenos_recomp
@@ -165,7 +177,7 @@ function(renut_xenos_shader_cache TARGET)
         BUILD_BYPRODUCTS "${recomp_exe}"
         # Rebuild whenever its sources change (a no-op otherwise): the cache
         # layout comes from it.
-        BUILD_ALWAYS ON
+        BUILD_ALWAYS OFF
         USES_TERMINAL_BUILD ON)
 
     # 1. Dump, only when the dump directory does not exist yet (a fresh
@@ -223,7 +235,7 @@ function(renut_xenos_shader_cache TARGET)
         ${early_alpha_commands}
         COMMAND ${early_alpha_env} "${recomp_exe}" "${RENUT_SHADER_DUMP_DIR}" "${cache_cpp}"
                 "${RENUT_SHADER_COMMON_DIR}/shader_common.h"
-        DEPENDS renut_xenos_recomp "${recomp_exe}" "${RENUT_SHADER_COMMON_DIR}/shader_common.h"
+        DEPENDS "${recomp_exe}" "${RENUT_SHADER_COMMON_DIR}/shader_common.h"
                 "${CMAKE_SOURCE_DIR}/cmake/collect_captured_shaders.cmake"
                 ${dump_outputs} ${shader_inputs} ${captured_inputs} ${early_alpha_depends}
         COMMENT "Recompiling Xenos shaders (RENUT_RECOMP) from ${RENUT_SHADER_DUMP_DIR}"
@@ -231,6 +243,7 @@ function(renut_xenos_shader_cache TARGET)
 
     # 3. Compile into the executable.
     add_custom_target(renut_shader_cache_gen DEPENDS "${cache_cpp}")
+    add_dependencies(renut_shader_cache_gen renut_xenos_recomp)
     add_dependencies(${TARGET} renut_shader_cache_gen)
     target_sources(${TARGET} PRIVATE "${cache_cpp}")
     # The generated file is large and only holds byte arrays.

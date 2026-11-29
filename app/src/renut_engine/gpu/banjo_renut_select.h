@@ -31,7 +31,7 @@ inline bool Active() {
 // function (docs/katamari-notes.md, "Renut's renderer at Katamari's addresses"), KATAMARI_RENUT_HOOKS = 0 compiles the
 // handlers but overrides no guest function: an N&B address is an unrelated function in this game.
 #ifndef KATAMARI_RENUT_HOOKS
-#define KATAMARI_RENUT_HOOKS 0
+#define KATAMARI_RENUT_HOOKS 1
 #endif
 // katamari-nx: a hook tools/renut_hook_remap_katamari.py could not place in this game (no counterpart in XDK 2.0.5632,
 // or not proven): the handler compiles, nothing is registered.

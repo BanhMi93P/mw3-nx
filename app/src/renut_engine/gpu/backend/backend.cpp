@@ -29,7 +29,11 @@ extern "C" char *fake_heap_end;  // libnx: the end of the malloc heap (the SDK's
 #include "renut_engine/gpu/log.h"
 #include "renut_engine/gpu/banjo_renut_record.h"  // banjo-nx (package 28b)
 
+#if defined(RENUT_NO_DXIL)
+REXCVAR_DEFINE_STRING(renut_gpu_backend, "vulkan", "Nuts&Bolts/Graphics",
+#else
 REXCVAR_DEFINE_STRING(renut_gpu_backend, "d3d12", "Nuts&Bolts/Graphics",
+#endif
                       "Renderer backend: d3d12 or vulkan. Takes effect after a restart. "
                       "Non-Windows builds always use vulkan. banjo-nx: deko3d on the Switch, plume's deko3d "
                       "back end (docs/deko3d-renderer.md); elsewhere it means vulkan.")
@@ -60,7 +64,13 @@ namespace {
 
 Backend ResolveBackend() {
 #if defined(_WIN32)
+#if defined(RENUT_NO_DXIL)
+  if (REXCVAR_GET(renut_gpu_backend) == "d3d12")
+    RGPU_WARN("renut_gpu_backend = \"d3d12\" unavailable without DXIL cache (RENUT_NO_DXIL): using vulkan");
+  return Backend::Vulkan;
+#else
   return REXCVAR_GET(renut_gpu_backend) == "d3d12" ? Backend::D3D12 : Backend::Vulkan;
+#endif
 #elif defined(PLUME_DEKO3D) && BANJO_SWITCH_NO_VULKAN
   // banjo-nx (2026-10-20): no Vulkan driver in this Switch build (switch_vulkan_stubs.c): deko3d whatever the config.
   if (REXCVAR_GET(renut_gpu_backend) != "deko3d")

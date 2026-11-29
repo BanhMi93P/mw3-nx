@@ -452,3 +452,35 @@ DB_IsXAssetDefault                       = 0x8217ED10
 PMem_AllocFromSource_NoDebug             = 0x82309428
 # Note: Spec Ops (default.xex) has zero testclient/SV_Bot/sv_maxclients;
 # uses specialops (0x82372CB0), g_coop (0x8202BE48), splitscreen, actor_ (0x8230E500).
+
+[verified_step1_sp_extras]
+kFormatTable                             = 0x820601F0
+kFullViewport                            = 0x82060274
+kHiZOwnerVa                              = 0x842B9A48
+GameXMemFree                             = 0x82309998
+kStreamDeclStrides                       = 0x2F68
+kDeviceOffsetSwapFenceTag                = 0x2B30
+kDeviceOffsetCriticalSection0            = 0x3B74
+kDeviceOffsetCriticalSection1            = 0x3B90
+kDeviceOffsetPerfFrequency               = 0x556C
+kDeviceOffsetTitleMinusOne               = 0x5C70
+kDeviceOffsetsMinusOne                   = 0x5550, 0x5554, 0x3B6C
+kDeviceOffsetVideoWidth                  = 0x5540
+kDeviceOffsetVideoHeight                 = 0x5544
+kDeviceOffsetVideoRefresh                = 0x5548
+kDeviceOffsetPresentScalerParams         = 0x365C
+kDeviceOffsetScalerParams                = 0x36B0
+kDeviceOffsetGammaPendingPtr             = 0x5EAC
+kDeviceOffsetGammaPendingFlags           = 0x5EB0
+kDeviceOffsetOnePassDepthPitch           = 0x346C
+kDeviceOffsetExportCount                 = 0x35D0
+kDeviceOffsetExportNanVertexDone         = 0x35D4
+kDeviceOffsetExportFlags                 = 0x35D8
+kDeviceOffsetStateFlags3Byte             = 0x3093
+D3D_SynchronizeToPresentationInterval    = 0x820A11B8
+D3DDevice_SetPredication                 = 0x820A7840
+D3DDevice_CreateCommandBuffer            = 0x82090BA8
+D3DDevice_CreateQuery                    = 0x8209D3D0
+D3DDevice_SetPixelShaderConstantF_note   = 0x820983F8 (unhooked; direct constant array write)
+D3DDevice_SetVertexShaderConstantF_note  = 0x82098320 (unhooked; direct constant array write)
+

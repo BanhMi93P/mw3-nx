@@ -124,21 +124,36 @@ u32 AllocPhysicalBlock(u32 size, bool quiet) {
   return guest_va;
 }
 
+u32 AllocVirtualBlock(u32 size, bool quiet) {
+  rex::memory::BaseHeap *heap = REX_KERNEL_MEMORY()->LookupHeapByType(false, 64u * 1024u);
+  if (!heap) {
+    RGPU_ERROR("No guest virtual heap");
+    return 0;
+  }
+  u32 guest_va = 0;
+  if (!heap->Alloc(size, 64u * 1024u,
+                   rex::memory::kMemoryAllocationReserve | rex::memory::kMemoryAllocationCommit,
+                   rex::memory::kMemoryProtectRead | rex::memory::kMemoryProtectWrite, false,
+                   &guest_va)) {
+    if (!quiet)
+      RGPU_ERROR("Reserving {} bytes of guest virtual memory failed", size);
+    return 0;
+  }
+  return guest_va;
+}
+
 bool Init() {
   std::lock_guard lock(g_heap_mutex);
   if (g_heap)
     return true;
 
   auto *memory = REX_KERNEL_MEMORY();
-  // Port 161 (from fnxf_xiii, its note of 2026-11-11): kHeapSize at most; with less guest physical memory left (a
-  // game's own pools grown for a larger scene) 48, 32, 24 or 16 MiB, the first that can be reserved, instead of no
-  // record heap at all. The lock-free table keeps kHeapSize's span: offsets past the heap are never allocated.
   u32 guest_va = 0, size = 0;
   for (const u32 mb : {kHeapSize >> 20, 48u, 32u, 24u, 16u}) {
     size = mb << 20;
     if (size > kHeapSize)
       continue;
-    if ((guest_va = AllocPhysicalBlock(size, true)) != 0)
+    if ((guest_va = AllocVirtualBlock(size, true)) != 0)
       break;
   }
   if (!guest_va) {

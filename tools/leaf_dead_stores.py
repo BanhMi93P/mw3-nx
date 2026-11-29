@@ -683,7 +683,7 @@ def main():
     work = set(addr for addr in parsed if live_out[addr] != ALL)
     while work:
         addr = work.pop()
-        if live_out[addr] == ALL:
+        if live_out.get(addr, ALL) == ALL:
             continue
         new = live_out[addr]
         for caller, out_a, out_t in sites.get(addr, ()):

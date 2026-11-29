@@ -1,0 +1,6 @@
+banjo_renderer = "renut"
+renut_gpu_backend = "vulkan"
+fullscreen = false
+window_width = 1280
+window_height = 720
+net_offline_sockets = true

@@ -1,0 +1,9 @@
+# mw3-nx (Call of Duty: Modern Warfare 3, Title ID 415608CB, Media ID 30775D59, TU24, XDK 2.0.20500)
+# Multiplayer + Bot Warfare (default_mp.xex + default_mp.xexp) codegen overrides.
+
+indirect_calls = []
+
+[functions]
+"0x823359E0" = { }  # callback built at 0x82335B5C / 0x82335C3C (MP counterpart of SP 0x8230B818)
+"0x8238CE98" = { }  # tail-called from 0x823911D4 (MP counterpart of SP 0x82278880)
+"0x8250C478" = { }  # 4-insn getter tail-called by adjustor thunk 0x8250CAB8 (0x8250CABC)

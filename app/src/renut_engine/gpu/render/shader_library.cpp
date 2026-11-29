@@ -39,7 +39,7 @@ struct DecompressedCache {
 };
 
 DecompressedCache g_spirv;
-#if defined(_WIN32)
+#if defined(_WIN32) && !defined(RENUT_NO_DXIL)
 DecompressedCache g_dxil;
 #endif
 std::atomic<uint64_t> g_decompressed_bytes{0};  // ShaderCacheHostBytes
@@ -207,7 +207,7 @@ std::unique_ptr<plume::RenderShader> CreateCachedShader(plume::RenderDevice *dev
                                 plume::RenderShaderFormat::SPIRV);
   }
 
-#if defined(_WIN32)
+#if defined(_WIN32) && !defined(RENUT_NO_DXIL)
   const uint8_t *cache = Decompress(g_dxil, g_compressedDxilCache, g_dxilCacheCompressedSize,
                                     g_dxilCacheDecompressedSize, "DXIL");
   if (!cache || entry.dxilSize == 0)

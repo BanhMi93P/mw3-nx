@@ -56,6 +56,8 @@ int OursFast(u32 guest_va);
 // A block of the guest physical window for renderer-owned guest memory (the
 // Begin*Vertices scratch). Never freed. 0 on failure.
 u32 AllocPhysicalBlock(u32 size, bool quiet = false);  // quiet: no error logged on failure (port 161)
+// Virtual 64 KiB heap block (0x40000000-0x7EFFFFFF): avoids consuming the 512 MiB physical window.
+u32 AllocVirtualBlock(u32 size, bool quiet = false);
 
 } // namespace records
 

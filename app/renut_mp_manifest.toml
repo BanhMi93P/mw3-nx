@@ -1,0 +1,10 @@
+[project]
+sdk_version = "0.10.0"
+name = "renut"
+
+[entrypoint]
+file_path = "../out/tu24_xex/default_mp.xex"
+out_directory_path = "generated_mp"
+includes = [
+ "renut_mp_config.toml"
+]
