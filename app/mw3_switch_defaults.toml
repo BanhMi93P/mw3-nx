@@ -30,7 +30,7 @@ rr6_frames_ahead = 0
 blur_small_alloc_mb = 0
 banjo_system_core = 2
 banjo_system_core_uam = true
-banjo_deko3d_compile_wait_boost = false
+banjo_deko3d_compile_wait_boost = true
 audio_xma_kick_without_lock = false
 
 # Deko3D >40 FPS performance optimizations
