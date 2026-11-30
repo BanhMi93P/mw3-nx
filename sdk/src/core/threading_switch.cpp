@@ -61,6 +61,11 @@ REXCVAR_DEFINE_INT32(banjo_system_core_mixer_priority, 0x2D, "Banjo/Threads",
                      "guest priority)")
     .range(-1, 0x3B)
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_INT32(banjo_system_core_max_pct, 30, "Banjo/Threads",
+                     "Four-core mode: hard ceiling (%) of Core 3 CPU time this app may consume so Horizon OS stays "
+                     "responsive (default 30%). Non-essential Core 3 tenants are shed to cores 0-2 above the cap")
+    .range(10, 60)
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 // banjo-nx (2026-10-27, the user's request): the forwarder whose NPDM Banjo writes (RexSwitchEnsureForwarderNpdm).
 REXCVAR_DEFINE_STRING(banjo_forwarder_program_id, "05D6EA1333487000", "Banjo/Threads",
                       "Program id (16 hex digits) of the forwarder that launches Banjo. Running under that id, Banjo "
@@ -747,6 +752,110 @@ void RexSwitchSystemCoreDescribe(char* out, size_t out_len) {
                 "process cores 0x%X, system core %d (banjo_system_core %d; game threads on 0x%X); forwarder NPDM %s",
                 RexSwitchProcessCoreMask(), RexSwitchSystemCore(), RexSwitchSystemCoreMode(), RexSwitchAppCoreMask(),
                 g_npdm_status.c_str());
+}
+
+namespace {
+std::atomic<int> g_sys_core_shed_level{0};
+std::atomic<int> g_sys_core_app_pct_x10{0};
+std::atomic<uint32_t> g_sys_mixer_count{0};
+std::atomic<u32> g_sys_mixer_handles[4]{};
+double g_sys_ema_pct = 0.0;
+bool g_sys_ema_init = false;
+int g_sys_high_ticks = 0;
+int g_sys_cool_ticks = 0;
+int g_sys_escalate_hold = 0;
+}  // namespace
+
+int RexSwitchSystemCoreMaxPct(void) {
+  EnsureSystemCore();
+  const int v = REXCVAR_GET(banjo_system_core_max_pct);
+  return v < 10 ? 10 : (v > 60 ? 60 : v);
+}
+
+int RexSwitchSystemCoreShedLevel(void) {
+  return g_sys_core_shed_level.load(std::memory_order_relaxed);
+}
+
+double RexSwitchSystemCoreAppPct(void) {
+  return double(g_sys_core_app_pct_x10.load(std::memory_order_relaxed)) / 10.0;
+}
+
+void RexSwitchSystemCoreUpdateGovernor(double sample_pct) {
+  if (sample_pct < 0.0) sample_pct = 0.0;
+  if (sample_pct > 100.0) sample_pct = 100.0;
+  if (!g_sys_ema_init) {
+    g_sys_ema_pct = sample_pct;
+    g_sys_ema_init = true;
+  } else {
+    g_sys_ema_pct = 0.6 * g_sys_ema_pct + 0.4 * sample_pct;
+  }
+  g_sys_core_app_pct_x10.store(int(g_sys_ema_pct * 10.0 + 0.5), std::memory_order_relaxed);
+
+  const double cap = double(RexSwitchSystemCoreMaxPct());
+  int shed = g_sys_core_shed_level.load(std::memory_order_relaxed);
+  if (g_sys_escalate_hold > 0) --g_sys_escalate_hold;
+
+  if (sample_pct > cap) {
+    ++g_sys_high_ticks;
+  } else {
+    g_sys_high_ticks = 0;
+  }
+
+  const bool spike = sample_pct > cap + 5.0;
+  if (shed < 3 && (g_sys_ema_pct > cap - 2.0 || g_sys_high_ticks >= 2) && (spike || g_sys_escalate_hold == 0)) {
+    ++shed;
+    g_sys_core_shed_level.store(shed, std::memory_order_relaxed);
+    g_sys_cool_ticks = 0;
+    g_sys_high_ticks = 0;
+    g_sys_escalate_hold = 3;  // wait >= 300ms before next non-spike escalation
+    return;
+  }
+
+  if (shed > 0 && g_sys_ema_pct < cap - 8.0 && sample_pct < cap - 6.0) {
+    if (++g_sys_cool_ticks >= 30) {
+      --shed;
+      g_sys_core_shed_level.store(shed, std::memory_order_relaxed);
+      g_sys_cool_ticks = 0;
+    }
+  } else if (sample_pct >= cap - 4.0) {
+    g_sys_cool_ticks = 0;
+  }
+}
+
+void RexSwitchRegisterCurrentThreadAsSystemCoreMixer(void) {
+  const u32 h = threadGetCurHandle();
+  if (!h) return;
+  const uint32_t cur = std::min<uint32_t>(g_sys_mixer_count.load(std::memory_order_acquire), 4u);
+  for (uint32_t i = 0; i < cur; ++i) {
+    if (g_sys_mixer_handles[i].load(std::memory_order_relaxed) == h) return;
+  }
+  std::lock_guard<std::mutex> lock(g_sys_mutex);
+  const uint32_t n = std::min<uint32_t>(g_sys_mixer_count.load(std::memory_order_relaxed), 4u);
+  for (uint32_t i = 0; i < n; ++i) {
+    if (g_sys_mixer_handles[i].load(std::memory_order_relaxed) == h) return;
+  }
+  if (n < 4u) {
+    g_sys_mixer_handles[n].store(h, std::memory_order_release);
+    g_sys_mixer_count.store(n + 1u, std::memory_order_release);
+  }
+}
+
+unsigned RexSwitchSystemCoreMixerCount(void) {
+  return std::min<unsigned>(g_sys_mixer_count.load(std::memory_order_acquire), 4u);
+}
+
+unsigned RexSwitchSystemCoreMixerHandleAt(unsigned index) {
+  if (index >= 4u) return 0u;
+  return g_sys_mixer_handles[index].load(std::memory_order_relaxed);
+}
+
+bool RexSwitchSetThreadCoreMaskRaw(unsigned handle, int preferred, unsigned mask) {
+  if (!handle) return false;
+  EnsureSystemCore();
+  mask &= g_process_mask.load(std::memory_order_relaxed);
+  if (mask == 0) return false;
+  if (preferred < 0 || (mask & (1u << preferred)) == 0) preferred = -1;
+  return R_SUCCEEDED(__real_svcSetThreadCoreMask(Handle(handle), preferred, mask));
 }
 
 bool RexSwitchCoreIdleSample(int core, unsigned long long* idle_ticks, unsigned long long* at_ticks) {

@@ -71,6 +71,8 @@ constexpr uint32_t kMw3CgOffInKillCam = 0x77B08u;
 #define MW3_W2_PROCESS_CMD __imp__sub_82436820
 #define MW3_W2_CMDLIST_VA 0x83EEDC74u
 #define MW3_W2_TABLE_VA 0x825BBF78u
+#define MW3_HOOK_WEIGHT_CMP sub_821F95C8
+constexpr uint32_t kMw3WeightTableVa = 0x83CE3500u;
 #else
 constexpr uint32_t kMw3ClientUiBase = 0x8275E560u;
 constexpr uint32_t kMw3ClientUiStride = 408u;
@@ -96,6 +98,8 @@ constexpr uint32_t kMw3MaxLocalClients = 2u;
 #define MW3_W2_PROCESS_CMD __imp__sub_8240C0C0
 #define MW3_W2_CMDLIST_VA 0x8426D574u
 #define MW3_W2_TABLE_VA 0x82522EE8u
+#define MW3_HOOK_WEIGHT_CMP sub_82189290
+constexpr uint32_t kMw3WeightTableVa = 0x84062E80u;
 #endif
 
 inline bool TouchesPhysicalView(uint32_t addr, uint32_t len) noexcept {
@@ -108,6 +112,10 @@ inline bool TouchesPhysicalView(uint32_t addr, uint32_t len) noexcept {
 }
 
 static std::atomic<uint8_t *> g_mw3_guest_base{nullptr};
+
+inline bool IsValidGuestPtr(uint32_t va) noexcept {
+  return va >= 0x00010000u && va <= 0xFFF00000u;
+}
 
 void Mw3SetGuestBase(uint8_t *base) {
   g_mw3_guest_base.store(base, std::memory_order_release);
@@ -125,23 +133,38 @@ bool Mw3IsInGameplay(uint32_t player_index) {
       rex::memory::load_and_swap<uint32_t>(GuestRaw(base, client_va + kMw3OffConnState));
   bool in_game = conn_state >= kMw3ConnActive && (catchers & 0x10u) == 0u;
 #ifdef MW3_BUILD_MP
+  uint32_t cg_array = 0;
   uint32_t pm_type = 0;
   uint32_t in_killcam = 0;
   uint32_t demo_or_spec = 0;
   uint32_t other_flags = 0;
   uint32_t next_snap = 0;
+  uint32_t snap_pm_type = 0;
+  uint32_t snap_other_flags = 0;
   if (in_game) {
-    const uint32_t cg_array = rex::memory::load_and_swap<uint32_t>(GuestRaw(base, kMw3CgArrayPtr));
-    if (cg_array >= 0x20000000u && cg_array < 0xA0000000u) {
-      const uint32_t cg_va = cg_array + idx * kMw3CgStride;
+    cg_array = rex::memory::load_and_swap<uint32_t>(GuestRaw(base, kMw3CgArrayPtr));
+    const uint64_t cg_va64 = uint64_t(cg_array) + uint64_t(idx) * kMw3CgStride;
+    if (IsValidGuestPtr(cg_array) && cg_va64 + kMw3CgOffInKillCam + 4ull <= 0xFFF00000ull) {
+      const uint32_t cg_va = static_cast<uint32_t>(cg_va64);
       next_snap = rex::memory::load_and_swap<uint32_t>(GuestRaw(base, cg_va + kMw3CgOffNextSnap));
       in_killcam = rex::memory::load_and_swap<uint32_t>(GuestRaw(base, cg_va + kMw3CgOffInKillCam));
       demo_or_spec = rex::memory::load_and_swap<uint32_t>(GuestRaw(base, cg_va + kMw3CgOffDemoOrSpec));
       pm_type = rex::memory::load_and_swap<uint32_t>(GuestRaw(base, cg_va + kMw3CgOffPmType));
       other_flags = rex::memory::load_and_swap<uint32_t>(GuestRaw(base, cg_va + kMw3CgOffOtherFlags));
-      in_game = (next_snap != 0u) && (in_killcam == 0u) && (demo_or_spec == 0u) &&
-                ((other_flags & 0x800u) == 0u) && (pm_type != 5u) && (pm_type != 6u) &&
-                (pm_type < 8u);
+      if (IsValidGuestPtr(next_snap)) {
+        snap_pm_type =
+            rex::memory::load_and_swap<uint32_t>(GuestRaw(base, next_snap + kMw3CgOffPmType));
+        snap_other_flags =
+            rex::memory::load_and_swap<uint32_t>(GuestRaw(base, next_snap + kMw3CgOffOtherFlags));
+        const bool dead_or_spec =
+            (in_killcam != 0u) || (demo_or_spec != 0u) ||
+            ((other_flags & 0x800u) != 0u) || ((snap_other_flags & 0x800u) != 0u) ||
+            (pm_type == 5u) || (pm_type == 6u) || (pm_type >= 8u) ||
+            (snap_pm_type == 5u) || (snap_pm_type == 6u) || (snap_pm_type >= 8u);
+        in_game = !dead_or_spec;
+      } else {
+        in_game = false;
+      }
     } else {
       in_game = false;
     }
@@ -154,8 +177,9 @@ bool Mw3IsInGameplay(uint32_t player_index) {
     if (cur != prev && s_last_state.exchange(cur, std::memory_order_relaxed) != cur &&
         s_log_count.fetch_add(1u, std::memory_order_relaxed) < 32u) {
       REXLOG_INFO(
-          "[MW3 Input] gameplay={} (connState={}, catchers=0x{:X}, pmType={}, killcam={}, demo={}, oflags=0x{:X}, snap=0x{:X})",
-          in_game, conn_state, catchers, pm_type, in_killcam, demo_or_spec, other_flags, next_snap);
+          "[MW3 Input] gameplay={} (connState={}, catchers=0x{:X}, cg=0x{:X}, pmType={}, snapPm={}, killcam={}, demo={}, oflags=0x{:X}, snapOflags=0x{:X}, snap=0x{:X})",
+          in_game, conn_state, catchers, cg_array, pm_type, snap_pm_type, in_killcam, demo_or_spec,
+          other_flags, snap_other_flags, next_snap);
     }
   }
 #else
@@ -225,6 +249,22 @@ REX_HOOK_RAW(MW3_HOOK_FLOOR) {
 // double pow(double x, double y)
 REX_HOOK_RAW(MW3_HOOK_POW) {
   ctx.f1.f64 = std::pow(ctx.f1.f64, ctx.f2.f64);
+}
+
+// Fast asset/weight comparator (sub_82189290 SP / sub_821F95C8 MP): 147 samples on Database thread.
+REX_HOOK_RAW(MW3_HOOK_WEIGHT_CMP) {
+  const uint32_t lhs_idx = ctx.r3.u32;
+  const uint32_t rhs_idx = ctx.r4.u32;
+  const uint32_t a =
+      rex::memory::load_and_swap<uint32_t>(GuestRaw(base, kMw3WeightTableVa + (lhs_idx << 2)));
+  const uint32_t b =
+      rex::memory::load_and_swap<uint32_t>(GuestRaw(base, kMw3WeightTableVa + (rhs_idx << 2)));
+  const uint32_t diff = a - b;
+  if (diff != 0u) {
+    ctx.r3.u64 = (diff >> 31);
+  } else {
+    ctx.r3.u64 = lhs_idx < rhs_idx ? 1u : 0u;
+  }
 }
 
 // void GPU_MemoryMove(void* dst, const void* src, uint32_t size, BOOL flush)

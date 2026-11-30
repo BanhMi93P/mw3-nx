@@ -268,6 +268,7 @@ std::array<CachedDvarState, kMaxSpecs> g_cache{};
 std::atomic<uint32_t> g_dirty_epoch{1};
 uint32_t g_last_epoch = 0;
 uint32_t g_periodic_ticks = 0;
+bool g_any_non_stock = false;
 
 uint32_t GuestFindDvar(PPCContext &ctx, uint8_t *base, std::string_view name) {
   mw3::mod::GuestStackFrame frame(ctx, 512);
@@ -589,31 +590,22 @@ void ApplyPending(PPCContext &ctx, uint8_t *base) {
 
   const uint32_t epoch = g_dirty_epoch.load(std::memory_order_acquire);
   const bool epoch_changed = (epoch != g_last_epoch);
-  bool any_active_or_pending = epoch_changed;
-  if (!any_active_or_pending) {
-    const auto &specs = AllDvarSpecs();
-    for (size_t i = 0; i < specs.size() && i < g_cache.size(); ++i) {
-      if (g_cache[i].was_overridden || !IsStockValue(rex::cvar::GetFlagByName(specs[i].cvar_key))) {
-        any_active_or_pending = true;
-        break;
-      }
-    }
-  }
-  if (!any_active_or_pending) {
-    g_last_epoch = epoch;
+  if (!epoch_changed && !g_any_non_stock)
     return;
-  }
   if (!epoch_changed && (++g_periodic_ticks % 120u) != 0u)
     return;
 
   const auto &specs = AllDvarSpecs();
   bool missing_any_target = false;
+  bool any_override_now = false;
   for (size_t i = 0; i < specs.size() && i < g_cache.size(); ++i) {
     const DvarSpec &spec = specs[i];
     CachedDvarState &st = g_cache[i];
     const std::string desired = rex::cvar::GetFlagByName(spec.cvar_key);
     const bool want_stock = IsStockValue(desired);
 
+    if (!want_stock || st.was_overridden)
+      any_override_now = true;
     if (want_stock && !st.was_overridden)
       continue;
 
@@ -706,6 +698,7 @@ void ApplyPending(PPCContext &ctx, uint8_t *base) {
     }
   }
 
+  g_any_non_stock = any_override_now;
   if (!missing_any_target)
     g_last_epoch = epoch;
 }

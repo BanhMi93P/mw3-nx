@@ -48,6 +48,7 @@ a speed-up the console measured as slower, a trial). Any of them can be set from
 - **The machine copies' register liveness** relies on the 360 calling convention: check it on the game with
   `tools/cc_entry_census.py` and `tools/cc_exit_census.py` ([docs/building.md](docs/building.md)).
 - **Guest thread stacks are 8 MB** (`switch_guest_stack_mb`); a game with deep recursion sets 16.
+- **4-Core Mode (Sphaira Forwarder, Core 3 capped <= 30%):** Creating NRO forwarders for `COD_MW3.nro` and `COD_MW3_MP.nro` via **Sphaira** ("Install Forwarder") enables 4-core execution (`four_core_mode = true`, `banjo_system_core = 1`); on first launch the runtime writes `sdmc:/atmosphere/contents/<ProgramID>/exefs/main.npdm` so subsequent launches receive CPU cores 0–3, while `banjo_system_core_max_pct = 30` caps Core 3 app usage at <= 30% for Horizon OS stability (falls back cleanly to 3 cores in standard hbmenu / Title Takeover).
 - **Translator and pass changes** take effect when the game's shader package is made again; before a console
   measurement, build its DKSH cache (`tools/deko3d_variant_cache.py`) so a first run does not compile while it draws.
 

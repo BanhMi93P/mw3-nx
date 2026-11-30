@@ -226,6 +226,15 @@ bool RexSwitchSystemCoreXma(void);
 int RexSwitchSystemCoreMixerPriority(void);
 /* One line: the cores, the system core, the mode and the NPDM's state (for the log). */
 void RexSwitchSystemCoreDescribe(char* out, size_t out_len);
+/* Dynamic <=30% CPU cap governor for Core 3 in 4-core mode (keeps Horizon OS responsive). */
+int RexSwitchSystemCoreMaxPct(void);
+int RexSwitchSystemCoreShedLevel(void);
+double RexSwitchSystemCoreAppPct(void);
+void RexSwitchSystemCoreUpdateGovernor(double sample_pct);
+void RexSwitchRegisterCurrentThreadAsSystemCoreMixer(void);
+unsigned RexSwitchSystemCoreMixerCount(void);
+unsigned RexSwitchSystemCoreMixerHandleAt(unsigned index);
+bool RexSwitchSetThreadCoreMaskRaw(unsigned handle, int preferred, unsigned mask);
 /* Records the idle ticks of the calling thread's core (InfoType_IdleTickCount, which only a thread on that core can
  * read; a thread on the system core calls it, and it reads at most every 100 ms). */
 void RexSwitchSampleCoreIdle(void);

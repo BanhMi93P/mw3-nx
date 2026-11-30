@@ -8,6 +8,9 @@
 #include "renut_engine/gpu/ultimate.h"  // renut-ultimate: Fixed16FloatOn
 
 #include <cstring>
+#if defined(__aarch64__)
+#include <arm_neon.h>
+#endif
 
 #include <rex/cvar.h>
 
@@ -467,6 +470,10 @@ void SwapEndian(u32 endian, const void *src, void *dst, size_t bytes) {
   size_t i = 0;
   switch (endian & 3) {
   case 1:  // 8in16
+#if defined(__aarch64__)
+    for (; i + 16 <= bytes; i += 16)
+      vst1q_u8(d + i, vrev16q_u8(vld1q_u8(s + i)));
+#endif
     for (; i + 8 <= bytes; i += 8) {
       uint64_t v;
       std::memcpy(&v, s + i, 8);
@@ -480,6 +487,10 @@ void SwapEndian(u32 endian, const void *src, void *dst, size_t bytes) {
     }
     break;
   case 2:  // 8in32
+#if defined(__aarch64__)
+    for (; i + 16 <= bytes; i += 16)
+      vst1q_u8(d + i, vrev32q_u8(vld1q_u8(s + i)));
+#endif
     for (; i + 8 <= bytes; i += 8) {
       uint64_t v;
       std::memcpy(&v, s + i, 8);
@@ -495,6 +506,10 @@ void SwapEndian(u32 endian, const void *src, void *dst, size_t bytes) {
     }
     break;
   case 3:  // 16in32
+#if defined(__aarch64__)
+    for (; i + 16 <= bytes; i += 16)
+      vst1q_u8(d + i, vreinterpretq_u8_u16(vrev32q_u16(vreinterpretq_u16_u8(vld1q_u8(s + i)))));
+#endif
     for (; i + 8 <= bytes; i += 8) {
       uint64_t v;
       std::memcpy(&v, s + i, 8);

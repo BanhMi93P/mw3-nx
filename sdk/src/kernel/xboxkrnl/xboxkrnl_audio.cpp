@@ -29,6 +29,8 @@
 #if REX_PLATFORM_SWITCH
 extern "C" bool RexSwitchMoveCurrentThreadToSystemCore(int priority);
 extern "C" int RexSwitchSystemCoreMixerPriority(void);
+extern "C" int RexSwitchSystemCoreMaxPct(void);
+extern "C" void RexSwitchRegisterCurrentThreadAsSystemCoreMixer(void);
 #endif
 
 #include <algorithm>
@@ -218,10 +220,13 @@ u32 XAudioGetVoiceCategoryVolumeChangeMask_entry(mapped_void driver_ptr, mapped_
     s_volmask_mixer_moved = true;
     auto* cur_thread = rex::system::XThread::GetCurrentThread();
     // MW3's guest XAudio2 DSP mixer thread (e.g. XThread3DE6A680) calls this at ~187 Hz;
-    // keep host Audio Worker untouched on Core 3 at its existing priority.
-    if (cur_thread && cur_thread->name().rfind("Audio Worker", 0) != 0) {
+    // keep host Audio Worker untouched on Core 3 at its existing priority, and leave the heavy
+    // (~30%) guest mixer on app cores unless Core 3 cap allows >= 45% so command_stage stays on Core 3.
+    if (cur_thread && cur_thread->name().rfind("Audio Worker", 0) != 0 &&
+        RexSwitchSystemCoreMaxPct() >= 45) {
       const int prio = RexSwitchSystemCoreMixerPriority();
       if (RexSwitchMoveCurrentThreadToSystemCore(prio)) {
+        RexSwitchRegisterCurrentThreadAsSystemCoreMixer();
         REXKRNL_INFO("XAudioGetVoiceCategoryVolumeChangeMask: moved '{}' to system core (prio 0x{:X})",
                      cur_thread->name(), prio);
       }
@@ -296,10 +301,13 @@ u32 XAudioSubmitRenderDriverFrame_entry(mapped_void driver_ptr, mapped_void samp
   if (!s_mixer_moved) {
     s_mixer_moved = true;
     auto* cur_thread = rex::system::XThread::GetCurrentThread();
-    // Only promote the guest XAudio2 mixer thread (e.g. MW3's XThread*); never demote Audio Worker (0x2B).
-    if (cur_thread && cur_thread->name().rfind("Audio Worker", 0) != 0) {
+    // Only promote the guest XAudio2 mixer thread (e.g. MW3's XThread*) if Core 3 cap >= 45%;
+    // never demote Audio Worker (0x2B).
+    if (cur_thread && cur_thread->name().rfind("Audio Worker", 0) != 0 &&
+        RexSwitchSystemCoreMaxPct() >= 45) {
       const int prio = RexSwitchSystemCoreMixerPriority();
       if (RexSwitchMoveCurrentThreadToSystemCore(prio)) {
+        RexSwitchRegisterCurrentThreadAsSystemCoreMixer();
         REXKRNL_INFO("XAudioSubmitRenderDriverFrame: moved '{}' to system core (prio 0x{:X})",
                      cur_thread->name(), prio);
       }

@@ -60,6 +60,13 @@ extern "C" void RexSwitchRefreshNamedTables(void);
 extern "C" int RexSwitchSystemCoreMode(void);
 extern "C" unsigned RexSwitchAppCoreMask(void);
 extern "C" bool RexSwitchCoreIdleSample(int core, unsigned long long* idle_ticks, unsigned long long* at_ticks);
+extern "C" int RexSwitchSystemCoreMaxPct(void);
+extern "C" int RexSwitchSystemCoreShedLevel(void);
+extern "C" double RexSwitchSystemCoreAppPct(void);
+extern "C" void RexSwitchSystemCoreUpdateGovernor(double sample_pct);
+extern "C" unsigned RexSwitchSystemCoreMixerCount(void);
+extern "C" unsigned RexSwitchSystemCoreMixerHandleAt(unsigned index);
+extern "C" bool RexSwitchSetThreadCoreMaskRaw(unsigned handle, int preferred, unsigned mask);
 extern "C" void (*RexSwitchNvRetryLogHook)(const char* line) = nullptr;
 #include "rex/ui/switch_saltynx.h"
 #include "rex/ui/switch_sysclk.h"
@@ -141,6 +148,8 @@ struct Slot {
   // Only the profiler thread touches these:
   u32 seen = 0;
   u64 last_ticks = 0;
+  u32 gov_seen = 0;
+  u64 gov_last_ticks = 0;
   bool busy = true;
   double cpu = 0.0;
   // sasrt-nx (2026-11-09; port 58, the guest threads' 16 MB host stacks: ~500 MB of heap in SASRT): the deepest the
@@ -678,8 +687,10 @@ void Report(u64 elapsed_ticks, u64 tick_freq, u64 counters_last[kCounterCount],
       unsigned long long idle = 0, at = 0;
       if (RexSwitchCoreIdleSample(system_core, &idle, &at)) {
         if (last_at != 0 && at > last_at) {
-          std::fprintf(f, "     system core %d: idle %.1f%% (banjo_system_core %d; game threads on 0x%X)\n",
+          std::fprintf(f,
+                       "     system core %d: idle %.1f%%, app %.1f%% (cap %d%%, shed %d; banjo_system_core %d; game threads on 0x%X)\n",
                        system_core, 100.0 * double(idle - last_idle) / double(at - last_at),
+                       RexSwitchSystemCoreAppPct(), RexSwitchSystemCoreMaxPct(), RexSwitchSystemCoreShedLevel(),
                        RexSwitchSystemCoreMode(), RexSwitchAppCoreMask());
         }
         last_idle = idle;
@@ -1109,6 +1120,96 @@ FpcrCost MeasureFpcrCost(u64 tick_freq) {
   return out;
 }
 
+void StepCore3Governor(u64 now, u64 tick_freq) {
+  const int sys = RexSwitchSystemCore();
+  if (sys < 0) return;
+  static u64 last_tick = 0;
+  if (last_tick == 0) {
+    last_tick = now;
+    for (size_t i = 0; i < kMaxThreads; ++i) {
+      Slot& s = g_slots[i];
+      const u32 h = s.handle.load(std::memory_order_relaxed);
+      u64 ticks = 0;
+      if (h && R_SUCCEEDED(svcGetInfo(&ticks, InfoType_ThreadTickCount, h, UINT64_MAX))) {
+        s.gov_seen = h;
+        s.gov_last_ticks = ticks;
+      } else {
+        s.gov_seen = 0;
+      }
+    }
+    return;
+  }
+  const u64 min_interval = tick_freq / 10;  // 100 ms
+  const u64 elapsed = now - last_tick;
+  if (elapsed < min_interval) return;
+  last_tick = now;
+
+  const u64 sys_bit = 1ull << sys;
+  u64 core3_ticks = 0;
+  for (size_t i = 0; i < kMaxThreads; ++i) {
+    Slot& s = g_slots[i];
+    const u32 h = s.handle.load(std::memory_order_relaxed);
+    if (!h) {
+      s.gov_seen = 0;
+      continue;
+    }
+    u64 ticks = 0;
+    if (R_FAILED(svcGetInfo(&ticks, InfoType_ThreadTickCount, h, UINT64_MAX))) continue;
+    if (s.gov_seen != h) {
+      s.gov_seen = h;
+      s.gov_last_ticks = ticks;
+      continue;
+    }
+    const u64 delta = ticks >= s.gov_last_ticks ? (ticks - s.gov_last_ticks) : 0;
+    s.gov_last_ticks = ticks;
+    if (delta == 0) continue;
+    s32 pref = -1;
+    u64 mask = 0;
+    if (R_SUCCEEDED(svcGetThreadCoreMask(&pref, &mask, h))) {
+      if (mask == sys_bit || ((mask & sys_bit) != 0 && pref == sys)) {
+        core3_ticks += delta;
+      }
+    }
+  }
+  const double pct = double(core3_ticks) * 100.0 / double(elapsed);
+  RexSwitchSystemCoreUpdateGovernor(pct);
+  const int shed = RexSwitchSystemCoreShedLevel();
+  for (size_t i = 0; i < kMaxThreads; ++i) {
+    const Slot& s = g_slots[i];
+    const u32 h = s.handle.load(std::memory_order_relaxed);
+    if (!h || std::strncmp(s.name, "XMA Decoder", 11) != 0) continue;
+    s32 pref = -1;
+    u64 mask = 0;
+    if (R_FAILED(svcGetThreadCoreMask(&pref, &mask, h))) continue;
+    if (shed >= 2) {
+      if ((mask & sys_bit) != 0) {
+        (void)RexSwitchSetThreadCoreMaskRaw(h, 0, 0x5u);
+      }
+    } else {
+      if (mask != sys_bit) {
+        (void)RexSwitchSetThreadCoreMaskRaw(h, sys, unsigned(sys_bit));
+      }
+    }
+  }
+  const unsigned mixer_n = RexSwitchSystemCoreMixerCount();
+  for (unsigned m = 0; m < mixer_n; ++m) {
+    const u32 mh = RexSwitchSystemCoreMixerHandleAt(m);
+    if (!mh) continue;
+    s32 pref = -1;
+    u64 mask = 0;
+    if (R_FAILED(svcGetThreadCoreMask(&pref, &mask, mh))) continue;
+    if (shed >= 3) {
+      if ((mask & sys_bit) != 0) {
+        (void)RexSwitchSetThreadCoreMaskRaw(mh, 0, 0x5u);
+      }
+    } else {
+      if (mask != sys_bit) {
+        (void)RexSwitchSetThreadCoreMaskRaw(mh, sys, unsigned(sys_bit));
+      }
+    }
+  }
+}
+
 void ProfilerMain(void*) {
   const u64 tick_freq = armGetSystemTickFreq();
 
@@ -1258,6 +1359,8 @@ void ProfilerMain(void*) {
     }
 
     const u64 now = armGetSystemTick();
+    // Enforce Core 3 <=30% CPU cap even when logging and stack sampling are off.
+    StepCore3Governor(now, tick_freq);
     // Once per second, FPS and resolution for the overlay (the profile report runs every 10 s).
     overlay.Step(now, tick_freq, true);
     if (now - report_start >= kReportSeconds * tick_freq) {

@@ -224,7 +224,7 @@ REXCVAR_DEFINE_BOOL(banjo_renut_replay_object_prefetch, false, "Banjo/Enhancemen
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DECLARE(bool, banjo_deko3d_command_stage_any_core);
 namespace banjo::renut_gpu::record {
-void FollowStageCores(int &applied);  // banjo-nx (2026-11-22): banjo_renut_record.h
+void FollowStageCores(int &applied, int shed_tier);  // banjo-nx (2026-11-22): banjo_renut_record.h
 }  // (banjo_renut_record.cpp)
 // banjo-nx (2026-11-21, the user's batch 2: the cache-warming helper; A/B 185).
 REXCVAR_DEFINE_BOOL(banjo_renut_warm_helper, true, "Banjo/Enhancements",
@@ -3189,9 +3189,9 @@ void Worker() {
   const auto nap = std::chrono::microseconds(REXCVAR_GET(banjo_renut_warm_sleep_us));
   uint32_t seq_done = 0;
   size_t warmed_to = 0;
-  int cores_applied = 1;  // (on core 3: moved above)
+  int cores_applied = 1;  // (on core 3: moved above; shed_tier 1 sheds warm helper first above 30% cap)
   for (;;) {
-    banjo::renut_gpu::record::FollowStageCores(cores_applied);  // banjo-nx (2026-11-22, A/B 189)
+    banjo::renut_gpu::record::FollowStageCores(cores_applied, 1);  // banjo-nx (2026-11-22, A/B 189)
     Target t;
     uint32_t seq = 0;
     if (!Read(t, seq) || !t.ops || !t.op_count) {

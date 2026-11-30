@@ -4297,12 +4297,13 @@ struct alignas(64) GeometryAnswer {
   u32 sub_byte_offset = 0;  // Round 7: byte offset inside shared whole-VB copy
 };
 struct alignas(64) GeometryObject {
+  static constexpr u32 kGeometryAnswers = 4;
   u32 key[6] = {};
   u8 next = 0;  // the answer slot a new answer takes (streams)
   bool is32 = false;
-  GeometryAnswer answer[2];  // lines 1 and 2
+  GeometryAnswer answer[kGeometryAnswers];  // lines 1..4
 };
-static_assert(sizeof(GeometryAnswer) == 64 && sizeof(GeometryObject) == 192);
+static_assert(sizeof(GeometryAnswer) == 64 && sizeof(GeometryObject) == 320);
 static size_t GuestReadablePrefix(const u8 *p, size_t len);
 namespace {
 // banjo-nx (2026-10-28, the heap): 32,768 (65,536): the d4 console run made 1,648 in twelve minutes of title and city,
@@ -4326,8 +4327,8 @@ TextureSlot g_texture_slots[kTextureObjectSlots];
 // banjo-nx (2026-10-27, geometry objects): 3 MB of objects; the recording threads' tables (streams, index buffers).
 // banjo-nx (2026-10-28): 32,768 (16,384): objects are never given back, and the d4 city made 15,456 in twelve minutes
 // (a buffer past the last has no object: the slower lookups). Still a limit for very long sessions.
-// Round 7 (OPT-R7-2): 131,072 geometry objects (eliminates permanent 32,768/32,768 table overflow in wide MW3 scenes).
-constexpr u32 kGeometryObjects = 131072, kStreamObjectSlots = 262144, kIndexObjectSlots = 131072;
+// Round 8: 65,536 geometry objects x 4 answers (20 MB vs 24 MB; 2x MW3 peak 33,600 objects without 2-way answer thrashing).
+constexpr u32 kGeometryObjects = 65536, kStreamObjectSlots = 131072, kIndexObjectSlots = 65536;
 GeometryObject g_geometry_objects[kGeometryObjects];
 std::atomic<u32> g_geometry_objects_made{0};
 template <u32 kWords>
@@ -7291,7 +7292,7 @@ bool WholeGeometryTry(const GuestDevice &device, const DrawCall &call, const Sha
         continue;
       // The slot answering for this shader, layout and strides (an older answer for them), else the next one.
       u32 slot = o->next;
-      for (u32 k = 0; k < 2; ++k) {
+      for (u32 k = 0; k < GeometryObject::kGeometryAnswers; ++k) {
         const GeometryAnswer &old = o->answer[k];
         if (old.vs == &vs && old.layout_hash == layout_hash && old.strides == shader_strides) {
           slot = k;
@@ -7299,7 +7300,7 @@ bool WholeGeometryTry(const GuestDevice &device, const DrawCall &call, const Sha
         }
       }
       if (slot == o->next)
-        o->next ^= 1;
+        o->next = (o->next + 1u) & (GeometryObject::kGeometryAnswers - 1u);
       GeometryAnswer &a = o->answer[slot];
       a.copy = copies[stream];
       a.entry_gen = g_geometry_gen;
@@ -10203,8 +10204,11 @@ void PrefetchGeometryObject(const GeometryObject *o, bool index) {
   const char *p = reinterpret_cast<const char *>(o);
   __builtin_prefetch(p);       // the key (the export checks) and is32
   __builtin_prefetch(p + 64);  // answer 0
-  if (!index)
+  if (!index) {
     __builtin_prefetch(p + 128);  // answer 1
+    __builtin_prefetch(p + 192);  // answer 2
+    __builtin_prefetch(p + 256);  // answer 3
+  }
 }
 void PrefetchTextureObject(const TextureObject *o) {
   const char *p = reinterpret_cast<const char *>(o);
@@ -10215,7 +10219,7 @@ void PrefetchGeometryCopies(const GeometryObject *o, bool index) {
   const uint64_t gen = g_geometry_gen;
   const void *done = nullptr;
   bool cards = false;
-  for (u32 k = 0; k < (index ? 1u : 2u); ++k) {
+  for (u32 k = 0; k < (index ? 1u : GeometryObject::kGeometryAnswers); ++k) {
     const GeometryAnswer &a = o->answer[k];
     if (a.entry_gen != gen || !a.copy || a.copy == done)
       continue;  // (none, or the other answer's copy: fetched already)
@@ -11040,6 +11044,7 @@ struct FastState {
   bool blend_used = true;
   uint64_t key_rs_epoch = 0;  // the render-state epoch and the rest (FastDrawLocked's misc) the key was made for
   u32 key_misc = ~0u;
+  uint64_t key_spec_hash = 0;
   plume::RenderPipeline *pipeline = nullptr;
   uint64_t pipeline_lookups = 0, prebuild_epoch = 0;
   uint64_t export_generation = 0;
@@ -11237,12 +11242,27 @@ static_assert(offsetof(FastPipeline, hot) == 64, "FastPipeline: line 0 the check
 // Round 7 (OPT-R7-2): 16,384 pipeline entries (eliminates 17,049-23,535/10s pipeline cache hash conflicts).
 constexpr u32 kFastPipelines = 16384;
 FastPipeline g_fast_pipelines[kFastPipelines];
+inline uint64_t FastPipelineSpecHash(u32 plain_fetches, u32 clip_bit, const u32 sasrt_words[20],
+                                     const u32 fetch_types[4], u32 fetch_kind) {
+  uint64_t h = (uint64_t(plain_fetches) | (uint64_t(clip_bit) << 32)) * 0x9E3779B97F4A7C15ull;
+  for (int i = 0; i < 10; ++i) {
+    uint64_t w;
+    std::memcpy(&w, sasrt_words + i * 2, sizeof(w));
+    h ^= w * 0xFF51AFD7ED558CCDull;
+    h = std::rotl(h, 23);
+  }
+  uint64_t ft0, ft1;
+  std::memcpy(&ft0, fetch_types, sizeof(ft0));
+  std::memcpy(&ft1, fetch_types + 2, sizeof(ft1));
+  h ^= (ft0 ^ (ft1 * 0xC4CEB9FE1A85EC53ull) ^ (uint64_t(fetch_kind) << 40));
+  return h;
+}
 inline u32 FastPipelineIndex(uint64_t rs_epoch, const ShaderCacheEntry *vs, const ShaderCacheEntry *ps,
-                             uint64_t layout_hash, u32 misc) {
+                             uint64_t layout_hash, u32 misc, uint64_t spec_hash = 0ull) {
   uint64_t h = rs_epoch * 0x9E3779B97F4A7C15ull;
   h ^= (uint64_t(reinterpret_cast<uintptr_t>(vs)) >> 4) * 0xFF51AFD7ED558CCDull;
   h ^= (uint64_t(reinterpret_cast<uintptr_t>(ps)) >> 4) * 0xC4CEB9FE1A85EC53ull;
-  h ^= layout_hash + misc;
+  h ^= layout_hash + misc + spec_hash;
   return u32(h ^ (h >> 29)) & (kFastPipelines - 1);
 }
 // banjo-nx (2026-10-27, banjo_renut_diag_draw_kinds): the last draw's kind, fields and path, set by FastDrawLocked and
@@ -11972,7 +11992,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
     const u32 guess_misc = call.primitive | u32(geometry.per_instance) << 8 | f.alpha_test_func << 9 |
                            u32(ab) << 16;
     const FastPipeline &c = g_fast_pipelines[FastPipelineIndex(f.rs_epoch, vs->entry, guess_ps,
-                                                               declaration->layout_hash, guess_misc)];
+                                                               declaration->layout_hash, guess_misc, f.key_spec_hash)];
     __builtin_prefetch(&c);
     __builtin_prefetch(reinterpret_cast<const char *>(&c) + 64);
   }
@@ -12491,7 +12511,10 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
     // words set after it) in this generation and prebuild epoch (or not provisional); a miss fills the way with this
     // draw's inputs from an earlier epoch, else an empty one, else the one used longer ago. The race had 7,652
     // conflicts a 10 s (27 a frame), each a MakeKey and GetPipelineLocked.
-    const u32 fp_index = FastPipelineIndex(f.rs_epoch, vs->entry, ps_entry, declaration->layout_hash, misc);
+    const uint64_t spec_hash = FastPipelineSpecHash(ps_entry ? plain_fetches : 0u, clip_bit, spec_words.w,
+                                                    fetch_spec.types, fetch_spec.kind);
+    f.key_spec_hash = spec_hash;
+    const u32 fp_index = FastPipelineIndex(f.rs_epoch, vs->entry, ps_entry, declaration->layout_hash, misc, spec_hash);
     const auto same_inputs = [&](const FastPipeline &e) {
       return e.pipeline && e.rs_epoch == f.rs_epoch && e.vs == vs->entry && e.ps == ps_entry &&
              e.layout_hash == declaration->layout_hash && e.misc == misc &&
@@ -12883,6 +12906,7 @@ void StoreFastStateLocked(const DrawCall &call, ShaderRecord *vs, ShaderRecord *
   f.key_rs_epoch = 0;  // the next fast draw takes its key from the cache or makes it
   f.key_misc = call.primitive | u32(per_instance) << 8 | alpha_test_func << 9 |
                u32(banjo::renut_gpu::g_ab_off_plain) << 16;
+  f.key_spec_hash = 0;
   f.pipeline = pipeline;
   f.pipeline_lookups = PipelineLookupsLocked();
   f.prebuild_epoch = PrebuildEpochLocked();

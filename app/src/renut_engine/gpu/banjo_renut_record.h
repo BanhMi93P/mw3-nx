@@ -46,7 +46,7 @@ bool StageActive();
 // banjo-nx (2026-11-22, banjo_deko3d_command_stage_float, A/B 189): the calling thread on cores 1-3 (core 3 preferred)
 // or on core 3 alone as the key and the A/B half say; 'applied' is the caller's (0 at first), the system call made only
 // when it changes. The stage's thread and the warm helper's call it in their loops.
-void FollowStageCores(int &applied);
+void FollowStageCores(int &applied, int shed_tier = 3);
 void Shutdown();
 void Report(int seconds);  // the "[renut] record worker" line
 
