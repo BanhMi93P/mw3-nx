@@ -1624,6 +1624,7 @@ struct CachedStream {
   uint64_t quiet_flush = UINT64_MAX;
   u32 quiet = 0;
   u32 redeemed = 0;
+  std::vector<uint64_t> chunk_hashes;
 };
 using StreamCache = std::unordered_map<StreamKey, CachedStream, StreamKeyHash>;
 StreamCache g_stream_cache;
@@ -1815,16 +1816,27 @@ bool PagesClean(const u8 *data, size_t bytes, uint64_t proven) {
     // four views' bytes non-zero: the scalar loop below would store nothing for them); then only their serials. Not
     // for page 0 (its 0xE0000000 card is another view's), nor across the 16 MB the 0x7F000000 view covers.
     if (!diag && page != 0 && last - page >= 15 && (page + 16 <= 0x1000u || page >= 0x1000u)) {
+      if (last - page >= 64) {
+        __builtin_prefetch(cards + 0xA0000u + page + 64);
+        __builtin_prefetch(cards + 0xC0000u + page + 64);
+        __builtin_prefetch(cards + 0xE0000u + page + 63);
+        if (clean)
+          __builtin_prefetch(g_page_serial + page + 64);
+      }
       const uint8x16_t ca = vld1q_u8(cards + 0xA0000u + page), cc = vld1q_u8(cards + 0xC0000u + page);
       const uint8x16_t ce = vld1q_u8(cards + 0xE0000u + page - 1);
-      const uint8x16_t cf = page < 0x1000u ? vld1q_u8(cards + 0x7F000u + page) : ca;
-      if (vminvq_u8(vminq_u8(vminq_u8(ca, cc), vminq_u8(ce, cf))) != 0) {
-        const uint32x4_t p = vdupq_n_u32(u32(proven));
-        const u32 *serials = g_page_serial + page;
-        const uint32x4_t newer = vorrq_u32(vorrq_u32(vcgeq_u32(vld1q_u32(serials), p), vcgeq_u32(vld1q_u32(serials + 4), p)),
-                                           vorrq_u32(vcgeq_u32(vld1q_u32(serials + 8), p), vcgeq_u32(vld1q_u32(serials + 12), p)));
-        if (vmaxvq_u32(newer) != 0)
-          clean = false;
+      uint8x16_t m = vminq_u8(vminq_u8(ca, cc), ce);
+      if (page < 0x1000u)
+        m = vminq_u8(m, vld1q_u8(cards + 0x7F000u + page));
+      if (vminvq_u8(m) != 0) {
+        if (clean) {
+          const uint32x4_t p = vdupq_n_u32(u32(proven));
+          const u32 *serials = g_page_serial + page;
+          const uint32x4_t newer = vorrq_u32(vorrq_u32(vcgeq_u32(vld1q_u32(serials), p), vcgeq_u32(vld1q_u32(serials + 4), p)),
+                                             vorrq_u32(vcgeq_u32(vld1q_u32(serials + 8), p), vcgeq_u32(vld1q_u32(serials + 12), p)));
+          if (vmaxvq_u32(newer) != 0)
+            clean = false;
+        }
         page += 15;  // the loop's ++page makes 16
         continue;
       }
@@ -1834,13 +1846,17 @@ bool PagesClean(const u8 *data, size_t bytes, uint64_t proven) {
     if (!diag && page != 0 && last - page >= 7 && (page + 8 <= 0x1000u || page >= 0x1000u)) {
       const uint8x8_t ca = vld1_u8(cards + 0xA0000u + page), cc = vld1_u8(cards + 0xC0000u + page);
       const uint8x8_t ce = vld1_u8(cards + 0xE0000u + page - 1);
-      const uint8x8_t cf = page < 0x1000u ? vld1_u8(cards + 0x7F000u + page) : ca;
-      if (vminv_u8(vmin_u8(vmin_u8(ca, cc), vmin_u8(ce, cf))) != 0) {
-        const uint32x4_t p = vdupq_n_u32(u32(proven));
-        const u32 *serials = g_page_serial + page;
-        const uint32x4_t newer = vorrq_u32(vcgeq_u32(vld1q_u32(serials), p), vcgeq_u32(vld1q_u32(serials + 4), p));
-        if (vmaxvq_u32(newer) != 0)
-          clean = false;
+      uint8x8_t m = vmin_u8(vmin_u8(ca, cc), ce);
+      if (page < 0x1000u)
+        m = vmin_u8(m, vld1_u8(cards + 0x7F000u + page));
+      if (vminv_u8(m) != 0) {
+        if (clean) {
+          const uint32x4_t p = vdupq_n_u32(u32(proven));
+          const u32 *serials = g_page_serial + page;
+          const uint32x4_t newer = vorrq_u32(vcgeq_u32(vld1q_u32(serials), p), vcgeq_u32(vld1q_u32(serials + 4), p));
+          if (vmaxvq_u32(newer) != 0)
+            clean = false;
+        }
         page += 7;  // the loop's ++page makes 8
         continue;
       }
@@ -1856,15 +1872,19 @@ bool PagesClean(const u8 *data, size_t bytes, uint64_t proven) {
       const uint8x8_t outside = vcge_u8(vld1_u8(kLanes8), vdup_n_u8(u8(n)));
       const uint8x8_t ca = vld1_u8(cards + 0xA0000u + page), cc = vld1_u8(cards + 0xC0000u + page);
       const uint8x8_t ce = vld1_u8(cards + 0xE0000u + page - 1);
-      const uint8x8_t cf = page < 0x1000u ? vld1_u8(cards + 0x7F000u + page) : ca;
-      if (vminv_u8(vorr_u8(vmin_u8(vmin_u8(ca, cc), vmin_u8(ce, cf)), outside)) != 0) {
-        const uint32x4_t nn = vdupq_n_u32(n), p = vdupq_n_u32(u32(proven));
-        const u32 *serials = g_page_serial + page;
-        const uint32x4_t newer =
-            vorrq_u32(vandq_u32(vcgeq_u32(vld1q_u32(serials), p), vcltq_u32(vld1q_u32(kLanes32), nn)),
-                      vandq_u32(vcgeq_u32(vld1q_u32(serials + 4), p), vcltq_u32(vld1q_u32(kLanes32 + 4), nn)));
-        if (vmaxvq_u32(newer) != 0)
-          clean = false;
+      uint8x8_t m = vmin_u8(vmin_u8(ca, cc), ce);
+      if (page < 0x1000u)
+        m = vmin_u8(m, vld1_u8(cards + 0x7F000u + page));
+      if (vminv_u8(vorr_u8(m, outside)) != 0) {
+        if (clean) {
+          const uint32x4_t nn = vdupq_n_u32(n), p = vdupq_n_u32(u32(proven));
+          const u32 *serials = g_page_serial + page;
+          const uint32x4_t newer =
+              vorrq_u32(vandq_u32(vcgeq_u32(vld1q_u32(serials), p), vcltq_u32(vld1q_u32(kLanes32), nn)),
+                        vandq_u32(vcgeq_u32(vld1q_u32(serials + 4), p), vcltq_u32(vld1q_u32(kLanes32 + 4), nn)));
+          if (vmaxvq_u32(newer) != 0)
+            clean = false;
+        }
         sasrt::gpu_round::Count(sasrt::gpu_round::kRt2PagesTail);
         page += n - 1;  // the loop's ++page makes n
         continue;
@@ -1989,6 +2009,87 @@ uint64_t ExactHash(const void *data, size_t size) {
   return e.hash;
 }
 
+constexpr size_t kChunkHashSize = 65536;       // 64 KB = 16 pages
+constexpr size_t kChunkHashMinBytes = 131072;  // >= 128 KB (>= 2 chunks)
+
+void BuildChunkHashes(const u8 *data, size_t bytes, std::vector<uint64_t> &out) {
+  out.clear();
+  if (bytes < kChunkHashMinBytes || !data)
+    return;
+  const size_t n = (bytes + kChunkHashSize - 1) >> 16;
+  out.resize(n);
+  for (size_t i = 0; i < n; ++i) {
+    const size_t off = i << 16;
+    const size_t len = std::min(kChunkHashSize, bytes - off);
+    out[i] = banjo::renut_gpu::ContentHash64(data + off, len);
+  }
+}
+
+// Dirty-chunk exact verification immediately after CardsProve() returned false.
+// Because CardsProve() already ran PagesClean() across [(offset>>12)-1 .. last],
+// every dirty store card in the buffer has already been stamped into g_page_serial.
+// Clean 64 KB chunks (including their preceding boundary page) cannot have changed
+// since 'proven' and are skipped without hashing.
+bool VerifyCopyExact(const u8 *data, size_t bytes, uint64_t proven, uint64_t expected_hash,
+                     const std::vector<uint64_t> &chunk_hashes) {
+  if (chunk_hashes.empty() || proven == UINT64_MAX || u32(proven) > u32(g_flush_serial) ||
+      !banjo::renut_gpu::StoreCardsOn() || banjo::renut_gpu::StoreCardsVerifyOn()) {
+    return ExactHash(data, bytes) == expected_hash;
+  }
+  const size_t n = (bytes + kChunkHashSize - 1) >> 16;
+  if (chunk_hashes.size() != n)
+    return ExactHash(data, bytes) == expected_hash;
+  const u32 offset = bytes ? PhysicalOf(data) : UINT32_MAX;
+  if (offset == UINT32_MAX || bytes > 0x20000000u - offset)
+    return ExactHash(data, bytes) == expected_hash;
+  const u32 proven32 = u32(proven);
+  for (size_t i = 0; i < n; ++i) {
+    const size_t off = i << 16;
+    const size_t len = std::min(kChunkHashSize, bytes - off);
+    const u32 c_off = offset + u32(off);
+    u32 p = c_off >> 12;
+    p -= p != 0;  // include preceding page for unaligned cross-page stores
+    const u32 p_end = u32((uint64_t(c_off) + len - 1) >> 12);
+    bool dirty = false;
+#if defined(__aarch64__)
+    const uint32x4_t pv = vdupq_n_u32(proven32);
+    while (p + 15 <= p_end) {
+      const u32 *s = g_page_serial + p;
+      const uint32x4_t newer = vorrq_u32(
+          vorrq_u32(vcgeq_u32(vld1q_u32(s), pv), vcgeq_u32(vld1q_u32(s + 4), pv)),
+          vorrq_u32(vcgeq_u32(vld1q_u32(s + 8), pv), vcgeq_u32(vld1q_u32(s + 12), pv)));
+      if (vmaxvq_u32(newer) != 0) {
+        dirty = true;
+        break;
+      }
+      p += 16;
+    }
+    if (!dirty) {
+      while (p + 3 <= p_end) {
+        if (vmaxvq_u32(vcgeq_u32(vld1q_u32(g_page_serial + p), pv)) != 0) {
+          dirty = true;
+          break;
+        }
+        p += 4;
+      }
+    }
+#endif
+    if (!dirty) {
+      for (; p <= p_end; ++p) {
+        if (g_page_serial[p] >= proven32) {
+          dirty = true;
+          break;
+        }
+      }
+    }
+    if (!dirty)
+      continue;
+    if (banjo::renut_gpu::ContentHash64(data + off, len) != chunk_hashes[i])
+      return false;
+  }
+  return true;
+}
+
 uint64_t HashGuestStream(const StreamKey &key) {
   // banjo-nx: banjo_renut_pmull_hash (the PMULL CRC-64 on ARM).
   return banjo::renut_gpu::ContentHash64(key.guest, size_t(key.count) * key.stride);
@@ -2085,6 +2186,7 @@ void DropCachedCopy(CachedStream &c) {
   g_copy_pool.Free(c.copy);
   c.copy = {};
   c.bytes = 0;
+  c.chunk_hashes.clear();
 }
 
 // renut-ultimate (2026-11-16, port 145; tw2de_nx's seen19 of 2026-11-06, banjo_renut_stream_redeem, on by default):
@@ -2170,6 +2272,7 @@ void TrackConvertedStream(const PendingStreamFill &f) {
                   f.endian, copy.cpu);
   c.copy = copy;
   c.bytes = bytes;
+  BuildChunkHashes(f.key.guest, size_t(f.key.count) * f.key.stride, c.chunk_hashes);
   c.checked_frame = g_stream_cache_frame;
   c.proven_flush = UINT64_MAX;  // banjo-nx: made at a flush; proven again at its first use after it
   g_stream_cache_bytes += bytes;
@@ -5459,6 +5562,7 @@ struct CachedIndices {
   uint64_t checked_frame = UINT64_MAX;  // frame the range was last hashed or checked in
   uint64_t proven_flush = UINT64_MAX;   // banjo-nx: g_flush_serial the copy was last hashed equal in
   uint64_t exact_frame = UINT64_MAX;    // banjo-nx: g_stream_cache_frame of its last exact check (repeat count)
+  std::vector<uint64_t> chunk_hashes;
 };
 using IndexCache = std::unordered_map<IndexKey, CachedIndices, IndexKeyHash>;
 IndexCache g_index_cache;
@@ -5479,6 +5583,7 @@ void DropCachedIndices(CachedIndices &c) {
   g_copy_pool.Free(c.copy);
   c.copy = {};
   c.bytes = 0;
+  c.chunk_hashes.clear();
 }
 
 // The draw's indices from the cache, if it has a copy of the guest range.
@@ -5496,7 +5601,8 @@ bool CachedIndexDraw(const IndexKey &key, const DrawCall &call, Geometry &g) {
         CardsProve(key.src, size_t(key.count) * (key.is32 ? 4 : 2), c.proven_flush, c.hash)) {
       c.proven_flush = g_flush_serial;  // banjo-nx: banjo_renut_store_cards
     } else if (c.proven_flush != g_flush_serial) {
-      const bool same = ExactHash(key.src, size_t(key.count) * (key.is32 ? 4 : 2)) == c.hash;
+      const bool same = VerifyCopyExact(key.src, size_t(key.count) * (key.is32 ? 4 : 2), c.proven_flush, c.hash,
+                                        c.chunk_hashes);
       g_card_diag[7] += same && c.proven_flush != UINT64_MAX && banjo::renut_gpu::StoreCardsVerifyOn();
       banjo::renut_gpu::CountExactCheck(uint64_t(key.count) * (key.is32 ? 4 : 2), !same,
                                         c.exact_frame == g_stream_cache_frame);
@@ -5558,6 +5664,7 @@ void TrackIndices(const IndexKey &key, u32 lo, u32 max_index) {
   }
   c.copy = copy;
   c.bytes = bytes;
+  BuildChunkHashes(key.src, size_t(key.count) * (key.is32 ? 4 : 2), c.chunk_hashes);
   c.index_count = u32(g_indices.size());
   c.lo = lo;
   c.max_index = max_index;
@@ -6178,7 +6285,8 @@ bool ProveStreamCopy(const StreamKey &key, CachedStream &c) {
         CardsProve(key.guest, size_t(key.count) * key.stride, c.proven_flush, c.hash)) {
       c.proven_flush = g_flush_serial;
     } else if (c.proven_flush != g_flush_serial) {
-      const bool same = ExactHash(key.guest, size_t(key.count) * key.stride) == c.hash;
+      const bool same =
+          VerifyCopyExact(key.guest, size_t(key.count) * key.stride, c.proven_flush, c.hash, c.chunk_hashes);
       banjo::renut_gpu::CountExactCheck(uint64_t(key.count) * key.stride, !same,
                                         c.exact_frame == g_stream_cache_frame);
       c.exact_frame = g_stream_cache_frame;
@@ -6207,7 +6315,7 @@ bool ProveIndexCopy(const IndexKey &key, CachedIndices &c) {
     if (c.proven_flush != g_flush_serial && CardsProve(key.src, bytes, c.proven_flush, c.hash)) {
       c.proven_flush = g_flush_serial;
     } else if (c.proven_flush != g_flush_serial) {
-      const bool same = ExactHash(key.src, bytes) == c.hash;
+      const bool same = VerifyCopyExact(key.src, bytes, c.proven_flush, c.hash, c.chunk_hashes);
       banjo::renut_gpu::CountExactCheck(bytes, !same, c.exact_frame == g_stream_cache_frame);
       c.exact_frame = g_stream_cache_frame;
       if (!same) {
@@ -6262,6 +6370,7 @@ struct FetchPoolEntry {
   uint64_t hash = 0;                   // the guest bytes copied
   uint64_t exact_frame = UINT64_MAX;
   uint64_t last_used = 0;  // g_stream_cache_frame
+  std::vector<uint64_t> chunk_hashes;
 };
 constexpr u32 kFetchPoolBits = 12;
 FetchPoolEntry g_fetch_pool[1u << kFetchPoolBits];
@@ -6286,6 +6395,7 @@ void DropFetchCopy(FetchPoolEntry &e) {
   g_fetch_pool_held_bytes -= e.copy.size;
   g_copy_pool.Free(e.copy);
   e.copy = {};
+  e.chunk_hashes.clear();
   ++g_fetch_pool_dropped;
 }
 
@@ -6307,7 +6417,7 @@ const FetchPoolEntry *FetchPoolCopy(const u8 *src, u32 size) {
       e.proven_flush = g_flush_serial;
       return &e;
     }
-    const bool same = ExactHash(src, size) == e.hash;
+    const bool same = VerifyCopyExact(src, size, e.proven_flush, e.hash, e.chunk_hashes);
     banjo::renut_gpu::CountExactCheck(size, !same, e.exact_frame == g_stream_cache_frame);
     e.exact_frame = g_stream_cache_frame;
     if (same) {
@@ -6339,6 +6449,7 @@ const FetchPoolEntry *FetchPoolCopy(const u8 *src, u32 size) {
   e.base = copy.buffer->getDeviceAddress();
   e.chunk_bytes = g_copy_pool.ChunkBytes(copy.chunk);
   e.hash = banjo::renut_gpu::ContentHash64(src, size);
+  BuildChunkHashes(src, size, e.chunk_hashes);
   e.proven_flush = g_flush_serial;  // the cards held from 'seen' to now
   g_stream_cache_bytes += copy.size;
   g_fetch_pool_held_bytes += copy.size;
@@ -6516,6 +6627,7 @@ CachedStream *WholeStreamCopy(const StreamKey &key, const HostVertexStream &hs, 
   c.copy = copy;
   c.bytes = bytes;
   c.hash = HashGuestStream(key);
+  BuildChunkHashes(key.guest, size_t(key.count) * key.stride, c.chunk_hashes);
   c.stable = kStableFlushes;
   c.checked_frame = g_stream_cache_frame;
   c.proven_flush = g_flush_serial;  // the cards held from whole_seen to now
@@ -6570,6 +6682,7 @@ CachedIndices *WholeIndexCopy(const IndexKey &key) {
   c.max_index = 0;
   c.wide = key.is32;
   c.hash = banjo::renut_gpu::ContentHash64(key.src, guest_bytes);
+  BuildChunkHashes(key.src, guest_bytes, c.chunk_hashes);
   c.stable = kStableFlushes;
   c.checked_frame = g_stream_cache_frame;
   c.proven_flush = g_flush_serial;
@@ -6719,7 +6832,7 @@ bool ProveCopyRange(const u8 *guest, size_t bytes, C &c) {
   if (c.proven_flush != g_flush_serial && CardsProve(guest, bytes, c.proven_flush, c.hash)) {
     c.proven_flush = g_flush_serial;
   } else if (c.proven_flush != g_flush_serial) {
-    const bool same = ExactHash(guest, bytes) == c.hash;
+    const bool same = VerifyCopyExact(guest, bytes, c.proven_flush, c.hash, c.chunk_hashes);
     banjo::renut_gpu::CountExactCheck(uint64_t(bytes), !same, c.exact_frame == g_stream_cache_frame);
     c.exact_frame = g_stream_cache_frame;
     if (!same) {
@@ -7558,7 +7671,8 @@ bool BindStreams(const GuestDevice &device, const DrawCall &call, const ShaderRe
             CardsProve(key.guest, size_t(key.count) * key.stride, cached->proven_flush, cached->hash)) {
           cached->proven_flush = g_flush_serial;  // banjo-nx: banjo_renut_store_cards
         } else if (cached->proven_flush != g_flush_serial) {
-          const bool same = ExactHash(key.guest, size_t(key.count) * key.stride) == cached->hash;
+          const bool same = VerifyCopyExact(key.guest, size_t(key.count) * key.stride, cached->proven_flush,
+                                            cached->hash, cached->chunk_hashes);
           g_card_diag[7] += same && cached->proven_flush != UINT64_MAX && banjo::renut_gpu::StoreCardsVerifyOn();
           banjo::renut_gpu::CountExactCheck(uint64_t(key.count) * key.stride, !same,
                                             cached->exact_frame == g_stream_cache_frame);

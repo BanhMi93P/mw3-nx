@@ -12,6 +12,7 @@
 #include <rex/hook.h>
 #include <rex/logging.h>
 #include <rex/memory/utils.h>
+#include <rex/ppc/func.h>
 #include <rex/system/xmemory.h>
 
 #include "mw3_startup_overlay.h"
@@ -379,6 +380,52 @@ REX_EXTERN(__imp__sub_8227F3B0);
 REX_HOOK_RAW(sub_8227F3B0) {
   SanitizeOdeWorldJoints(base, ctx.r3.u32);
   __imp__sub_8227F3B0(ctx, base);
+}
+
+// Fix ReXGlue fake-switch __builtin_trap() in SP state-machine dispatcher sub_821D0C50:
+//   r11 = *(u32*)(r3 + 64)
+//   r9  = *(u32*)(r3 + 8)
+//   r11 = *(u32*)(r3 + ((r11 + 4) << 2))
+//   r10 = *(u32*)(0x82512210 + (r9 << 2))
+//   r8  = *(u32*)(r10 + r11 * 28)
+//   mtctr r8; bctr
+REX_HOOK_RAW(sub_821D0C50) {
+  const uint32_t obj_va = ctx.r3.u32;
+  if (!IsValidGuestPtr(obj_va))
+    return;
+  const uint32_t depth = GuestReadU32(base, obj_va + 64u);
+  const uint32_t table_idx = GuestReadU32(base, obj_va + 8u);
+  const uint32_t state_off = (depth + 4u) << 2;
+  const uint32_t state_va = obj_va + state_off;
+  const uint32_t table_entry_va = 0x82512210u + (table_idx << 2);
+  if (!IsValidGuestPtr(state_va) || !IsValidGuestPtr(table_entry_va))
+    return;
+  const uint32_t state = GuestReadU32(base, state_va);
+  const uint32_t vtable_va = GuestReadU32(base, table_entry_va);
+  const uint32_t fn_slot_va = vtable_va + static_cast<uint32_t>(state * 28u);
+  if (!IsValidGuestPtr(vtable_va) || !IsValidGuestPtr(fn_slot_va))
+    return;
+  const uint32_t fn_va = GuestReadU32(base, fn_slot_va);
+  ctx.r5.u64 = static_cast<uint32_t>(table_idx << 2);
+  ctx.r6.u64 = state_off;
+  ctx.r7.s64 = static_cast<int64_t>(static_cast<int32_t>(0x82512210u));
+  ctx.r8.u64 = fn_va;
+  ctx.r9.s64 = static_cast<int64_t>(static_cast<uint64_t>(state) * 28ull);
+  ctx.r10.u64 = vtable_va;
+  ctx.r11.u64 = state;
+  if (fn_va) {
+    if (PPCFunc *fn = rex::runtime::ResolveIndirectFunction(fn_va)) {
+      fn(ctx, base);
+      return;
+    }
+    static uint32_t s_missing_logs = 0;
+    if (s_missing_logs < 16u) {
+      ++s_missing_logs;
+      REXLOG_ERROR(
+          "[MW3 sub_821D0C50] Unresolved target {:08X} (obj={:08X}, type={}, depth={}, state={})",
+          fn_va, obj_va, table_idx, depth, state);
+    }
+  }
 }
 #endif
 
