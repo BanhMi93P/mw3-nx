@@ -29,4 +29,40 @@ uint8_t Init(uint32_t which);
 template <typename Store, typename Size>
 inline void RecordSize(uint32_t which, Size n);
 
+namespace detail {
+
+// [a, a + n) is one stretch of host memory: it does not wrap around 4 GB and (on hosts with the physical-view
+// offset) does not cross its boundary. n >= 1.
+[[gnu::always_inline]] inline bool Straight(uint32_t a, uint32_t n) {
+  if (uint64_t(a) + n > 0x100000000ull) return false;
+  return ::banjo::hot::PhysOff(a) == ::banjo::hot::PhysOff(a + n - 1u);
+}
+
+template <class S>
+[[gnu::always_inline]] inline bool StoreWordsOfVector(uint8_t* base, S& s, uint32_t e0, const PPCVRegister& v) {
+  if (!s.Note(e0, 16u)) return false;
+  simde__m128i h = simde_mm_load_si128((const simde__m128i*)v.u8);
+  switch ((e0 >> 2) & 3u) {
+    case 1:
+      h = simde_mm_shuffle_epi32(h, 0x93);
+      break;
+    case 2:
+      h = simde_mm_shuffle_epi32(h, 0x4E);
+      break;
+    case 3:
+      h = simde_mm_shuffle_epi32(h, 0x39);
+      break;
+    default:
+      break;
+  }
+  simde_mm_storeu_si128((simde__m128i*)REX_RAW_ADDR(e0), REX_BSWAP128(h));
+  REX_CARD(e0);
+  REX_CARD(e0 + 4u);
+  REX_CARD(e0 + 8u);
+  REX_CARD(e0 + 12u);
+  return true;
+}
+
+}  // namespace detail
+
 }  // namespace banjo::hand

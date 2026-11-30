@@ -16,6 +16,9 @@
 #include <vector>
 
 #include <xxhash.h>
+#if defined(__aarch64__)
+#include <arm_neon.h>
+#endif
 
 #include "renut_engine/gpu/banjo_renut_tuning.h"
 #include "renut_engine/gpu/ultimate.h"
@@ -452,6 +455,18 @@ uint64_t CheckedHash(const TextureFetch &fetch, HostTexture &t, bool sampled) {
     banjo::renut_gpu::CountTextureCards(bytes, 0);
     return t.last_hash;
   }
+  // MW3 Round 4: for CPU-written single-mip 3D tiled textures (e.g. $model_lighting, 512x256x4 = 2 MB/frame),
+  // store cards already proved dirty pages above (ExtentClean == false). Skip the redundant 2 MB XXH3 pass
+  // once the texture has been uploaded and force an immediate re-upload via a monotonic non-zero token.
+  if (is_dynamic_3d && cards && !banjo::renut_gpu::StoreCardsVerifyOn() && t.uploaded) {
+    uint64_t next_hash = t.content_hash + 1u;
+    if (!next_hash)
+      next_hash = 1u;
+    t.last_hash = next_hash;
+    t.hash_interval = CardsInterval();
+    banjo::renut_gpu::CountTextureCards(0, 1);
+    return next_hash;
+  }
   const uint64_t hash = full_hash ? ContentHash(fetch, t) : SampleHash(fetch, t);
   t.last_hash = hash;
   t.hash_interval = cards ? CardsInterval() : UINT64_MAX;
@@ -489,6 +504,61 @@ void ReadLevel(const TextureFormatInfo &info, const TextureFetch &fetch, const L
   // L1-cached row buffer and stream swapped 64-bit words sequentially once into 'out' — avoiding
   // catastrophic readbacks from Write-Combined (uncached) upload rings on PC (~380 ms per 2 MB upload).
   const bool direct = copy_same && (endian & 3) == 0;
+  // MW3 Round 4: hoisted + fused single-pass 3D tiled A8R8G8B8 (gbpb==4, big->little endian 8-in-32)
+  // untile + byte-swap directly into staging output, skipping 131k scalar TiledOffset3D calls, t_row, and SwapEndian.
+  if (fetch.Tiled() && is_3d && copy_same && gbpb == 4 && (endian & 3) == 2 && (src.x_blocks & 3u) == 0) {
+    const uint64_t tiles_high = ((src.height_blocks + 31u) >> 4) & ~1u;
+    const uint64_t tiles_wide = (src.pitch_blocks + 31u) >> 5;
+    const uint32_t aligned_w = blocks_w & ~3u;
+    for (uint32_t z = 0; z < depth; ++z) {
+      const uint32_t sz = z + src.z_offset;
+      const uint64_t z_tile = uint64_t(sz >> 2) * tiles_high;
+      const uint64_t z_off = uint64_t(sz & 3u) << 8;
+      for (uint32_t y = 0; y < blocks_h; ++y) {
+        const uint32_t sy = y + src.y_blocks;
+        const uint64_t bank = ((sy >> 3) + (sz >> 2)) & 1u;
+        const uint64_t tile_yz = (z_tile + (sy >> 4)) * tiles_wide;
+        const uint64_t t_yz = (tile_yz << 10) + ((sy & 1u) << 4) + ((sy & 6u) << 5) + z_off;
+        const uint64_t row_base =
+            4u * (2u * ((t_yz & ~uint64_t(0x1FF)) + (bank << 8)) + (t_yz & 0x1C0u)) + (t_yz & 0x3Fu);
+        const uint64_t lanes[4] = {
+            ((0u - (bank << 7)) & 0xC0u),
+            ((64u - (bank << 7)) & 0xC0u),
+            ((128u - (bank << 7)) & 0xC0u),
+            ((192u - (bank << 7)) & 0xC0u),
+        };
+        uint8_t *out = dst + size_t(z) * dst_slice_pitch + size_t(y) * dst_row_pitch;
+        uint32_t x = 0;
+        for (; x < aligned_w; x += 4) {
+          const uint32_t sx = x + src.x_blocks;
+          const uint64_t offset = row_base + ((uint64_t(sx) >> 5) << 13) + lanes[(sx >> 3) & 3u] +
+                                  ((sx & 4u) << 3);
+          const uint8_t *in_p = src.base + offset;
+          uint8_t *out_p = out + size_t(x) * 4;
+#if defined(__aarch64__)
+          vst1q_u8(out_p, vrev32q_u8(vld1q_u8(in_p)));
+#else
+          uint32_t w[4];
+          std::memcpy(w, in_p, 16);
+          w[0] = std::byteswap(w[0]);
+          w[1] = std::byteswap(w[1]);
+          w[2] = std::byteswap(w[2]);
+          w[3] = std::byteswap(w[3]);
+          std::memcpy(out_p, w, 16);
+#endif
+        }
+        for (; x < blocks_w; ++x) {
+          const uint32_t sx = x + src.x_blocks;
+          const uint32_t offset = TiledOffset3D(sx, sy, sz, src.pitch_blocks, src.height_blocks, 2);
+          uint32_t w;
+          std::memcpy(&w, src.base + offset, 4);
+          w = std::byteswap(w);
+          std::memcpy(out + size_t(x) * 4, &w, 4);
+        }
+      }
+    }
+    return;
+  }
   thread_local std::vector<uint8_t> t_row;
   const size_t row_size = size_t(blocks_w) * gbpb;
   if (!direct && t_row.size() < row_size)
@@ -694,7 +764,8 @@ bool Upload(HostTexture &t, const TextureFetch &fetch, bool defer_read) {
 
   const bool is_3d_data = fetch.Dimension() == TextureDimension::Tex3D;
   // dishonored-nx (2026-10-31; port 104): dishonored_renut_zero_level_recheck: a level all zero in guest memory
-  const bool zero_check = fetch.Tiled() && banjo::renut_gpu::ZeroLevelRecheckOn();
+  const bool zero_check = fetch.Tiled() && banjo::renut_gpu::ZeroLevelRecheckOn() &&
+                          !(is_3d_data && t.uploaded && !t.zero_levels);
   bool any_zero = false;
   // Host array layers (cube faces, stacked layers); a stacked texture's extra
   // layer (StackedLayers) repeats its last one.

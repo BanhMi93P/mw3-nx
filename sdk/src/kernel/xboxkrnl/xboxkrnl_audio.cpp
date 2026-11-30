@@ -212,6 +212,23 @@ u32 XAudioGetSpeakerConfig_entry(mapped_u32 config_ptr) {
 u32 XAudioGetVoiceCategoryVolumeChangeMask_entry(mapped_void driver_ptr, mapped_u32 out_ptr) {
   assert_true((driver_ptr.guest_address() & 0xFFFF0000) == 0x41550000);
 
+#if REX_PLATFORM_SWITCH
+  static thread_local bool s_volmask_mixer_moved = false;
+  if (!s_volmask_mixer_moved) {
+    s_volmask_mixer_moved = true;
+    auto* cur_thread = rex::system::XThread::GetCurrentThread();
+    // MW3's guest XAudio2 DSP mixer thread (e.g. XThread3DE6A680) calls this at ~187 Hz;
+    // keep host Audio Worker untouched on Core 3 at its existing priority.
+    if (cur_thread && cur_thread->name().rfind("Audio Worker", 0) != 0) {
+      const int prio = RexSwitchSystemCoreMixerPriority();
+      if (RexSwitchMoveCurrentThreadToSystemCore(prio)) {
+        REXKRNL_INFO("XAudioGetVoiceCategoryVolumeChangeMask: moved '{}' to system core (prio 0x{:X})",
+                     cur_thread->name(), prio);
+      }
+    }
+  }
+#endif
+
   REX_SYS_COUNT(rex::syscount::kVolumeMask, 1);
   if (const int32_t sleep_us = REXCVAR_GET(audio_volumemask_sleep_us); sleep_us > 0) {
     rex::thread::Sleep(std::chrono::microseconds(sleep_us));

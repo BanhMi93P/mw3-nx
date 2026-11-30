@@ -717,11 +717,18 @@ message(STATUS "banjo: sa2-nx's CPU rounds: definitions '${_banjo_round_definiti
 # source's option comes after its target's on the command line, so it wins): GCC would otherwise move a float
 # operation across the mode write. Without the list (no post-codegen run yet) the switch stays off.
 if(BANJO_GENERATED_NO_TRAPPING_MATH AND BLUR_FPCR_ONE_MODE AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-    set(_banjo_fp_env_list "${CMAKE_CURRENT_SOURCE_DIR}/generated/fp_env_files.txt")
+    if(MW3_BUILD_MP)
+        set(_banjo_fp_env_list "${CMAKE_CURRENT_SOURCE_DIR}/generated_mp/fp_env_files.txt")
+    else()
+        set(_banjo_fp_env_list "${CMAKE_CURRENT_SOURCE_DIR}/generated/fp_env_files.txt")
+    endif()
     if(EXISTS "${_banjo_fp_env_list}")
         set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_banjo_fp_env_list}")
         file(STRINGS "${_banjo_fp_env_list}" _banjo_fp_env_files)
         foreach(_banjo_f ${_banjo_fp_env_files})
+            if(MW3_BUILD_MP)
+                string(REGEX REPLACE "^generated/" "generated_mp/" _banjo_f "${_banjo_f}")
+            endif()
             set_property(SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/${_banjo_f}" APPEND PROPERTY COMPILE_OPTIONS
                          -ftrapping-math)
         endforeach()
