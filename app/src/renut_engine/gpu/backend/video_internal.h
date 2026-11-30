@@ -39,6 +39,8 @@ void SubmitAndWaitLocked(VideoState &s);
 void WaitSlotLocked(VideoState &s, uint32_t slot);
 // banjo-nx (2026-11-21, item 5): whether the slot's last submit was the command stage's (banjo_deko3d_stage_submit).
 bool SubmitWasStaged(uint32_t slot);
+// Round 7 (OPT-R7-1): returns and clears the serial of the last staged mid-frame kick submission.
+uint64_t TakeLastStageKickCall();
 
 // banjo-nx (2026-10-20, input latency, banjo_deko3d_latency_trim): after the frame's present, holds the render thread
 // until the GPU has finished all but the frame's last part (video.cpp); its 10 s report line (empty when off).

@@ -812,6 +812,20 @@ void StageSubmitCall(const void *a) {
   args.queue->executeCommandLists(args.lists, args.count, args.wait ? waits : nullptr, args.wait ? 1 : 0,
                                   args.signal ? signals : nullptr, args.signal ? 1 : 0, args.fence);
 }
+uint64_t g_last_kick_call = 0;
+struct StageKickSubmitArgs {
+  plume::RenderCommandQueue *queue;
+  const plume::RenderCommandList *list;
+  uint64_t ticket;
+};
+void StageKickSubmitCall(const void *a) {
+  StageKickSubmitArgs args;
+  std::memcpy(&args, a, sizeof(args));
+  if (args.ticket)
+    RingCleaner::Instance().Wait(args.ticket);
+  const plume::RenderCommandList *lists[] = {args.list};
+  args.queue->executeCommandLists(lists, 1, nullptr, 0, nullptr, 0, nullptr);
+}
 
 // Every range written so far is clean (handed to the cleaner and waited for, the rest by Publish).
 void PublishAll(VideoState &s, uint32_t slot) {
@@ -832,6 +846,11 @@ plume::RenderCommandList *SlotList(VideoState &s, uint32_t slot) {
 
 // banjo-nx (2026-11-21, item 5): video_internal.h.
 bool SubmitWasStaged(uint32_t slot) { return g_stage_submit[slot] != 0; }
+uint64_t TakeLastStageKickCall() {
+  const uint64_t s = g_last_kick_call;
+  g_last_kick_call = 0;
+  return s;
+}
 
 namespace {
 
@@ -1027,6 +1046,7 @@ void WaitSlotLocked(VideoState &s, uint32_t slot) {
 }
 
 void WaitAllSubmitted(VideoState &s) {
+  g_last_kick_call = 0;
   // Oldest slot first, so its memexport results land before newer ones.
   for (uint32_t k = 1; k <= kFramesInFlight; ++k) {
     const uint32_t i = (s.frame + k) % kFramesInFlight;
@@ -1046,6 +1066,7 @@ void SubmitAndWaitLocked(VideoState &s) {
   FinishRecordingLocked(s);
   EndListTiming(s, false);
   banjo::renut_gpu::record::Drain();  // banjo-nx (banjo_renut_record_worker): played on the real list first
+  detail::g_last_kick_call = 0;
   plume::RenderCommandList *current = SlotList(s, cur);
   current->end();
   EndListAfterClose(s, false);
@@ -1349,35 +1370,45 @@ void Video::KickLocked() {
     s.uploads[cur].HandOff(ranges);
     ticket = detail::RingCleaner::Instance().Enqueue(std::move(ranges));
   }
+  const bool staged = detail::StageSubmitOn(s) && !gpu_profile::FrameDiagActive();
   // The list ended at the last kick: its memory is clean (its ranges were handed off then).
   if (s.pending_list) {
-    if (detail::UseRingCleaner())
-      detail::RingCleaner::Instance().Wait(s.pending_ticket);
-    else
-      s.uploads[cur].Publish();
-    const plume::RenderCommandList *lists[] = {s.pending_list};
-    // banjo-nx (2026-10-20, banjo_deko3d_latency_trim): a fence for each kick submission, how far the GPU has got.
-    plume::RenderCommandFence *fence = nullptr;
+    if (staged) {
+      detail::StageKickSubmitArgs args{s.queue.get(), s.pending_list, s.pending_ticket};
+      detail::g_last_kick_call =
+          banjo::renut_gpu::record::StageCall(&detail::StageKickSubmitCall, &args, sizeof(args));
+      banjo::renut_gpu::record::Hand();
+      s.pending_list = nullptr;
+      banjo::renut_gpu::CountKickSubmit(0);
+    } else {
+      if (detail::UseRingCleaner())
+        detail::RingCleaner::Instance().Wait(s.pending_ticket);
+      else
+        s.uploads[cur].Publish();
+      const plume::RenderCommandList *lists[] = {s.pending_list};
+      // banjo-nx (2026-10-20, banjo_deko3d_latency_trim): a fence for each kick submission, how far the GPU has got.
+      plume::RenderCommandFence *fence = nullptr;
 #if defined(PLUME_DEKO3D)
-    detail::LatencyTrim &t = detail::g_trim;
-    if (banjo::renut_gpu::LatencyTrimOn() && t.kick_submits[cur] < VideoState::kKickLists) {
-      std::unique_ptr<plume::RenderCommandFence> &f = t.kick_fences[cur][t.kick_submits[cur]];
-      if (!f)
-        f = s.device->createCommandFence();
-      fence = f.get();
-    }
+      detail::LatencyTrim &t = detail::g_trim;
+      if (banjo::renut_gpu::LatencyTrimOn() && t.kick_submits[cur] < VideoState::kKickLists) {
+        std::unique_ptr<plume::RenderCommandFence> &f = t.kick_fences[cur][t.kick_submits[cur]];
+        if (!f)
+          f = s.device->createCommandFence();
+        fence = f.get();
+      }
 #endif
-    s.queue->executeCommandLists(lists, 1, nullptr, 0, nullptr, 0, fence);
+      s.queue->executeCommandLists(lists, 1, nullptr, 0, nullptr, 0, fence);
 #if defined(PLUME_DEKO3D)
-    if (fence) {
-      t.last_kick[cur] = plume::Deko3DCopyFence(fence);
-      ++t.kick_submits[cur];
-    }
-    detail::FirstGpuWorkLocked(cur);
-    detail::NoteGpuDoneSeenLocked((cur + kFramesInFlight - 1) % kFramesInFlight, false);
+      if (fence) {
+        t.last_kick[cur] = plume::Deko3DCopyFence(fence);
+        ++t.kick_submits[cur];
+      }
+      detail::FirstGpuWorkLocked(cur);
+      detail::NoteGpuDoneSeenLocked((cur + kFramesInFlight - 1) % kFramesInFlight, false);
 #endif
-    s.pending_list = nullptr;
-    banjo::renut_gpu::CountKickSubmit(0);
+      s.pending_list = nullptr;
+      banjo::renut_gpu::CountKickSubmit(0);
+    }
   }
   // The open list ends here when it holds enough draws; the frame goes on in a kick list of the slot.
   const bool eager = banjo::renut_gpu::EagerKicksOn();
@@ -1393,6 +1424,30 @@ void Video::KickLocked() {
     next = s.queue->createCommandList();
     if (!next)
       return;
+  }
+  if (staged) {
+    detail::EndListTiming(s, false);
+    s.command_list->end();  // plays kEnd on current in-stream on the stage worker
+    plume::RenderCommandList *current = detail::SlotList(s, cur);
+    if (eager) {
+      detail::StageKickSubmitArgs args{s.queue.get(), current, detail::UseRingCleaner() ? ticket : 0};
+      detail::g_last_kick_call =
+          banjo::renut_gpu::record::StageCall(&detail::StageKickSubmitCall, &args, sizeof(args));
+      s.pending_list = nullptr;
+      banjo::renut_gpu::CountKickSubmit(0);
+    } else {
+      s.pending_list = current;
+      s.pending_ticket = detail::UseRingCleaner() ? ticket : 0;
+    }
+    banjo::renut_gpu::record::Hand();
+    ++s.kick_lists_used[cur];
+    s.slot_list[cur] = next.get();
+    s.command_list = banjo::renut_gpu::record::Wrap(next.get());
+    s.command_list->begin();
+    s.list_draws = 0;
+    ++s.list_generation;
+    detail::BeginListTiming(s);
+    return;
   }
   detail::EndListTiming(s, false);
   banjo::renut_gpu::record::Drain();

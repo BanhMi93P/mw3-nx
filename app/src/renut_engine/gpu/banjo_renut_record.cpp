@@ -60,7 +60,7 @@ REXCVAR_DEFINE_INT32(banjo_deko3d_command_stage_batch, 1024, "Banjo",
     .range(64, 16384)
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 // banjo-nx (2026-11-21, the user's batch 2).
-REXCVAR_DEFINE_INT32(banjo_deko3d_command_stage_poll_us, 200, "Banjo",
+REXCVAR_DEFINE_INT32(banjo_deko3d_command_stage_poll_us, 50, "Banjo",
                      "deko3d command stage: with nothing to play its thread looks for work every this many microseconds "
                      "and the render thread never wakes it (each wake was a system call on the render thread, about 18 a "
                      "frame); 0: woken at each hand-over, as before. In-run A/B 186 (its off half: woken)")
@@ -1151,6 +1151,10 @@ plume::RenderCommandList *Wrap(plume::RenderCommandList *real) {
       StartLongLivedThread(&Worker, 256u << 10);
     }
   }
+  // Flush any pending commands belonging to the outgoing command list before switching target_,
+  // without blocking the render thread (the worker plays chunks in FIFO order with each chunk's target).
+  if (g_recorder.real && g_recorder.real != real && g_recorder.Pending())
+    g_recorder.HandNow();
   // Every earlier list was drained before its submit: the stream holds no command for an earlier list here (at most
   // image tables' updates, which name no list), so the target switches cleanly.
   g_recorder.real = real;

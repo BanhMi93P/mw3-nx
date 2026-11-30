@@ -625,8 +625,8 @@ void PresentLocked(VideoState &s, const PresentImage *image) {
 
   plume::RenderCommandSemaphore *acquire = s.acquire_semaphores[s.frame].get();
   uint32_t image_index = 0;
-  // banjo-nx (2026-11-21, item 5): the stage's last present made first (the queue is one thread's at a time).
-  banjo::renut_gpu::record::WaitStageCall(g_last_present_call);
+  // banjo-nx (2026-11-21, item 5): the stage's last present or kick submit made first (the queue is one thread's at a time).
+  banjo::renut_gpu::record::WaitStageCall(std::max(g_last_present_call, detail::TakeLastStageKickCall()));
   g_last_present_call = 0;
   auto acquire_image = [&] {
     render_thread::WaitScope wait;

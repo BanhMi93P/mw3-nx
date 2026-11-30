@@ -739,6 +739,9 @@ void InstallShaderCache() {
   options.diagBarriers = REXCVAR_GET(sasrt_deko3d_diag_barriers);  // sasrt-nx (2026-11-08)
   options.descriptorCache = REXCVAR_GET(lo_deko3d_descriptor_cache);                       // port 59
   options.relaxedDescriptorCounters = REXCVAR_GET(lo_deko3d_relaxed_descriptor_counters);  // port 59
+  options.blendWordsNeeded = true;   // Round 7 (OPT-R7-4): skip redundant IndependentBlend writes
+  options.srgbRegisterKept = true;   // Round 7 (OPT-R7-4): dedupe framebuffer sRGB register writes
+  options.vtxSlotBound = true;       // Round 7 (OPT-R7-4): constant attribute for slot >= 16
   plume::Deko3DSetOptions(options);
   sasrt::gpu_round::ApplyPlume();  // sasrt-nx (2026-11-08): the GPU round's items in plume (preciseDepthResolve)
   // banjo-nx (2026-10-28, the console's OOM): a block that finds no room in the heap gets the spare command buffers'.

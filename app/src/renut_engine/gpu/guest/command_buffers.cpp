@@ -1891,9 +1891,8 @@ inline u32 SetWordsOf16(const u8 *p) {
 #endif
 }
 
-// banjo-nx (2026-10-28, banjo_renut_record_lookups): each recording device's last objects (its thread's alone, as the
-// extent memos): a texture slot's by its address and header words, a stream's by its key, the index buffer's by its
-// header words. Objects are never freed, so a remembered one stays good.
+// Round 7 (OPT-R7-4): 2-way MRU per-device ResourceMemo to catch alternating 2-material / 2-buffer draws
+// without falling through to global table lookups. Objects are never freed, so remembered ones stay good.
 struct ResourceMemo {
   struct Tex {
     u32 va = 0;
@@ -1904,10 +1903,10 @@ struct ResourceMemo {
     u32 key[6] = {};
     GeometryObject *obj = nullptr;
   };
-  Tex tex[d3d::kTextureFetchSlots];
-  Geo stream[16];
-  u32 ib[3] = {};
-  GeometryObject *ib_obj = nullptr;
+  Tex tex[d3d::kTextureFetchSlots][2];
+  Geo stream[16][2];
+  u32 ib[2][3] = {};
+  GeometryObject *ib_obj[2] = {};
   // banjo-nx (2026-10-28, ARM audit): the 10 s line's counts, the device's thread's alone (a load and a store; shared
   // counters took an exclusive-access loop and moved their line between the two recording threads' cores at every op).
   std::atomic<uint64_t> hits{0}, tables{0};
@@ -2034,8 +2033,13 @@ void PlanResources(ResourcePlan &p, const u8 *device, uint64_t plain_dirty, OpKi
       key[3] = u32(device[d3d::kDeviceOffsetStreamStrides + s]) | s << 8;
       key[4] = vb_words[s][0];
       key[5] = vb_words[s][1];
-      if (memo && memo->stream[s].obj && SameWords<6>(memo->stream[s].key, key)) {
-        stream_objects[s] = memo->stream[s].obj;
+      if (memo && memo->stream[s][0].obj && SameWords<6>(memo->stream[s][0].key, key)) {
+        stream_objects[s] = memo->stream[s][0].obj;
+        object_mask |= 1u << s;
+        ++memo_hits;
+      } else if (memo && memo->stream[s][1].obj && SameWords<6>(memo->stream[s][1].key, key)) {
+        std::swap(memo->stream[s][0], memo->stream[s][1]);
+        stream_objects[s] = memo->stream[s][0].obj;
         object_mask |= 1u << s;
         ++memo_hits;
       } else if (batch) {
@@ -2047,8 +2051,14 @@ void PlanResources(ResourcePlan &p, const u8 *device, uint64_t plain_dirty, OpKi
       }
     }
     if (head.flags & 1) {
-      if (memo && memo->ib_obj && SameWords<3>(memo->ib, head.ib)) {
-        index_object = memo->ib_obj;
+      if (memo && memo->ib_obj[0] && SameWords<3>(memo->ib[0], head.ib)) {
+        index_object = memo->ib_obj[0];
+        ++memo_hits;
+      } else if (memo && memo->ib_obj[1] && SameWords<3>(memo->ib[1], head.ib)) {
+        std::swap(memo->ib_obj[0], memo->ib_obj[1]);
+        for (u32 w = 0; w < 3; ++w)
+          std::swap(memo->ib[0][w], memo->ib[1][w]);
+        index_object = memo->ib_obj[0];
         ++memo_hits;
       } else if (batch) {
         index_hash = IndexObjectHash(head.ib);
@@ -2064,8 +2074,14 @@ void PlanResources(ResourcePlan &p, const u8 *device, uint64_t plain_dirty, OpKi
     if (!tex_header[r])
       continue;
     std::memcpy(tex_words[r], &tex_header[r]->Format, sizeof(tex_words[r]));
-    if (memo && memo->tex[r].obj && memo->tex[r].va == tex_va[r] && SameWords<6>(memo->tex[r].header, tex_words[r])) {
-      tex_objects[r] = memo->tex[r].obj;
+    if (memo && memo->tex[r][0].obj && memo->tex[r][0].va == tex_va[r] &&
+        SameWords<6>(memo->tex[r][0].header, tex_words[r])) {
+      tex_objects[r] = memo->tex[r][0].obj;
+      ++memo_hits;
+    } else if (memo && memo->tex[r][1].obj && memo->tex[r][1].va == tex_va[r] &&
+               SameWords<6>(memo->tex[r][1].header, tex_words[r])) {
+      std::swap(memo->tex[r][0], memo->tex[r][1]);
+      tex_objects[r] = memo->tex[r][0].obj;
       ++memo_hits;
     } else if (batch) {
       tex_hash[r] = TextureObjectHash(tex_va[r], tex_words[r]);
@@ -2090,25 +2106,29 @@ u32 FinishResources(HostCommandBuffer &buffer, ResourcePlan &p) {
       p.stream_objects[s] = o;
       object_mask |= 1u << s;
       if (memo) {
-        std::memcpy(memo->stream[s].key, p.stream_keys[s], 24);
-        memo->stream[s].obj = o;
+        memo->stream[s][1] = memo->stream[s][0];
+        std::memcpy(memo->stream[s][0].key, p.stream_keys[s], 24);
+        memo->stream[s][0].obj = o;
       }
     }
   }
   if (index_lookup) {
     index_object = FindIndexObjectAt(p.index_hash, head.ib);
     if (memo && index_object) {
-      std::memcpy(memo->ib, head.ib, 12);
-      memo->ib_obj = index_object;
+      std::memcpy(memo->ib[1], memo->ib[0], 12);
+      memo->ib_obj[1] = memo->ib_obj[0];
+      std::memcpy(memo->ib[0], head.ib, 12);
+      memo->ib_obj[0] = index_object;
     }
   }
   for (u32 bits = tex_lookups; bits; bits &= bits - 1) {
     const u32 r = u32(std::countr_zero(bits));
     p.tex_objects[r] = FindTextureObjectAt(p.tex_hash[r], p.tex_va[r], p.tex_words[r]);
     if (memo && p.tex_objects[r]) {
-      memo->tex[r].va = p.tex_va[r];
-      std::memcpy(memo->tex[r].header, p.tex_words[r], sizeof(p.tex_words[r]));
-      memo->tex[r].obj = p.tex_objects[r];
+      memo->tex[r][1] = memo->tex[r][0];
+      memo->tex[r][0].va = p.tex_va[r];
+      std::memcpy(memo->tex[r][0].header, p.tex_words[r], sizeof(p.tex_words[r]));
+      memo->tex[r][0].obj = p.tex_objects[r];
     }
   }
   if (memo) {

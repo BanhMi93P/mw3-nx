@@ -46,6 +46,13 @@ constexpr uint32_t kMw3OffKeyCatchers = 84u;
 constexpr uint32_t kMw3OffConnState = 92u;
 constexpr uint32_t kMw3ConnActive = 10u;
 constexpr uint32_t kMw3MaxLocalClients = 4u;
+constexpr uint32_t kMw3CgArrayPtr = 0x8263EE60u;
+constexpr uint32_t kMw3CgStride = 0x105A80u;
+constexpr uint32_t kMw3CgOffPmType = 0x0004u;
+constexpr uint32_t kMw3CgOffOtherFlags = 0x0010u;
+constexpr uint32_t kMw3CgOffDemoOrSpec = 0x333Cu;
+constexpr uint32_t kMw3CgOffNextSnap = 0x335Cu;
+constexpr uint32_t kMw3CgOffInKillCam = 0x77B08u;
 #define MW3_HOOK_MEMSET sub_82558350
 #define MW3_HOOK_MEMMOVE sub_82558490
 #define MW3_HOOK_MEMCPY sub_82558550
@@ -116,7 +123,42 @@ bool Mw3IsInGameplay(uint32_t player_index) {
       rex::memory::load_and_swap<uint32_t>(GuestRaw(base, client_va + kMw3OffKeyCatchers));
   const uint32_t conn_state =
       rex::memory::load_and_swap<uint32_t>(GuestRaw(base, client_va + kMw3OffConnState));
-  const bool in_game = conn_state >= kMw3ConnActive && (catchers & 0x10u) == 0u;
+  bool in_game = conn_state >= kMw3ConnActive && (catchers & 0x10u) == 0u;
+#ifdef MW3_BUILD_MP
+  uint32_t pm_type = 0;
+  uint32_t in_killcam = 0;
+  uint32_t demo_or_spec = 0;
+  uint32_t other_flags = 0;
+  uint32_t next_snap = 0;
+  if (in_game) {
+    const uint32_t cg_array = rex::memory::load_and_swap<uint32_t>(GuestRaw(base, kMw3CgArrayPtr));
+    if (cg_array >= 0x20000000u && cg_array < 0xA0000000u) {
+      const uint32_t cg_va = cg_array + idx * kMw3CgStride;
+      next_snap = rex::memory::load_and_swap<uint32_t>(GuestRaw(base, cg_va + kMw3CgOffNextSnap));
+      in_killcam = rex::memory::load_and_swap<uint32_t>(GuestRaw(base, cg_va + kMw3CgOffInKillCam));
+      demo_or_spec = rex::memory::load_and_swap<uint32_t>(GuestRaw(base, cg_va + kMw3CgOffDemoOrSpec));
+      pm_type = rex::memory::load_and_swap<uint32_t>(GuestRaw(base, cg_va + kMw3CgOffPmType));
+      other_flags = rex::memory::load_and_swap<uint32_t>(GuestRaw(base, cg_va + kMw3CgOffOtherFlags));
+      in_game = (next_snap != 0u) && (in_killcam == 0u) && (demo_or_spec == 0u) &&
+                ((other_flags & 0x800u) == 0u) && (pm_type != 5u) && (pm_type != 6u) &&
+                (pm_type < 8u);
+    } else {
+      in_game = false;
+    }
+  }
+  if (idx == 0u) {
+    static std::atomic<int8_t> s_last_state{-1};
+    static std::atomic<uint32_t> s_log_count{0};
+    const int8_t cur = in_game ? 1 : 0;
+    const int8_t prev = s_last_state.load(std::memory_order_relaxed);
+    if (cur != prev && s_last_state.exchange(cur, std::memory_order_relaxed) != cur &&
+        s_log_count.fetch_add(1u, std::memory_order_relaxed) < 32u) {
+      REXLOG_INFO(
+          "[MW3 Input] gameplay={} (connState={}, catchers=0x{:X}, pmType={}, killcam={}, demo={}, oflags=0x{:X}, snap=0x{:X})",
+          in_game, conn_state, catchers, pm_type, in_killcam, demo_or_spec, other_flags, next_snap);
+    }
+  }
+#else
   if (idx == 0u) {
     static std::atomic<int8_t> s_last_state{-1};
     static std::atomic<uint32_t> s_log_count{0};
@@ -128,6 +170,7 @@ bool Mw3IsInGameplay(uint32_t player_index) {
                   in_game, conn_state, catchers);
     }
   }
+#endif
   return in_game;
 }
 
