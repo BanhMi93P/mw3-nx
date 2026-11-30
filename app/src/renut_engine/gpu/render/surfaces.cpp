@@ -694,7 +694,12 @@ uint64_t FramebufferEpochLocked() {
 RenderScale ResolutionScale() { return g_resolution_scale; }
 
 void LatchResolutionScaleLocked() {
-  LatchGraphicsOptionsLocked();
+  // Port 458 (2026-11-30; the cache-key audit): options the game menu changes
+  // while the game runs bump surface and texture epochs like an MSAA change.
+  if (LatchGraphicsOptionsLocked()) [[unlikely]] {
+    ++g_surface_epoch;
+    ++g_texture_epoch;
+  }
   // blur-nx (2026-11-18, the game menu: MSAA at once): the level once a frame;
   // a change makes the MSAA targets anew (their key has it), the old ones
   // retired as idle targets are.

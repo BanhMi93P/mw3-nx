@@ -49,6 +49,10 @@ REXCVAR_DEFINE_BOOL(kernel_handle_lookup_spin, true, "Kernel",
                     "lookups did. false: it blocks at once")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
+REXCVAR_DEFINE_BOOL(kernel_handle_lookup_striped, true, "Kernel",
+                    "Port 401 (sleeping-dogs-nx): striped reader shards on ObjectTable and lock-free XObject::GetNativeObject fast path.")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
 namespace rex::system::util {
 
 ObjectTable::WriteGuard::WriteGuard(ObjectTable &o)

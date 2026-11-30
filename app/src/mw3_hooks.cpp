@@ -44,6 +44,8 @@ constexpr uint32_t kMw3ClientUiBase = 0x82713610u;
 constexpr uint32_t kMw3ClientUiStride = 484u;
 constexpr uint32_t kMw3OffKeyCatchers = 84u;
 constexpr uint32_t kMw3OffConnState = 92u;
+constexpr uint32_t kMw3ConnActive = 10u;
+constexpr uint32_t kMw3MaxLocalClients = 4u;
 #define MW3_HOOK_MEMSET sub_82558350
 #define MW3_HOOK_MEMMOVE sub_82558490
 #define MW3_HOOK_MEMCPY sub_82558550
@@ -67,6 +69,8 @@ constexpr uint32_t kMw3ClientUiBase = 0x8275E560u;
 constexpr uint32_t kMw3ClientUiStride = 408u;
 constexpr uint32_t kMw3OffKeyCatchers = 4u;
 constexpr uint32_t kMw3OffConnState = 12u;
+constexpr uint32_t kMw3ConnActive = 6u;
+constexpr uint32_t kMw3MaxLocalClients = 2u;
 #define MW3_HOOK_MEMSET sub_824C9E80
 #define MW3_HOOK_MEMMOVE sub_824C9F20
 #define MW3_HOOK_MEMCPY sub_824C9FE0
@@ -106,13 +110,25 @@ bool Mw3IsInGameplay(uint32_t player_index) {
   uint8_t *base = g_mw3_guest_base.load(std::memory_order_acquire);
   if (!base)
     return false;
-  const uint32_t idx = player_index < 4u ? player_index : 0u;
+  const uint32_t idx = player_index < kMw3MaxLocalClients ? player_index : 0u;
   const uint32_t client_va = kMw3ClientUiBase + idx * kMw3ClientUiStride;
   const uint32_t catchers =
       rex::memory::load_and_swap<uint32_t>(GuestRaw(base, client_va + kMw3OffKeyCatchers));
   const uint32_t conn_state =
       rex::memory::load_and_swap<uint32_t>(GuestRaw(base, client_va + kMw3OffConnState));
-  return conn_state >= 10u && (catchers & 0x10u) == 0u;
+  const bool in_game = conn_state >= kMw3ConnActive && (catchers & 0x10u) == 0u;
+  if (idx == 0u) {
+    static std::atomic<int8_t> s_last_state{-1};
+    static std::atomic<uint32_t> s_log_count{0};
+    const int8_t cur = in_game ? 1 : 0;
+    const int8_t prev = s_last_state.load(std::memory_order_relaxed);
+    if (cur != prev && s_last_state.exchange(cur, std::memory_order_relaxed) != cur &&
+        s_log_count.fetch_add(1u, std::memory_order_relaxed) < 24u) {
+      REXLOG_INFO("[MW3 Input] gameplay={} (connState={}, catchers=0x{:X})",
+                  in_game, conn_state, catchers);
+    }
+  }
+  return in_game;
 }
 
 // void* memset(void* dst, int val, size_t len)

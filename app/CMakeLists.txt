@@ -329,6 +329,9 @@ if(REXGLUE_PLATFORM_SWITCH AND TARGET rexcore)
         target_compile_definitions(rexcore PRIVATE REX_SWITCH_FALLBACK_EXE="/switch/mw3-nx/COD_MW3.nro")
     endif()
 endif()
+if(REXGLUE_PLATFORM_SWITCH AND TARGET rexui)
+    target_compile_definitions(rexui PRIVATE REX_SWITCH_TOML_NAME="COD_MW3.toml")
+endif()
 
 # banjo-nx (2026-10-16): Renut's Direct3D-level renderer as a second renderer, chosen at boot (banjo_renderer = "renut";
 # cmake/banjo_renut_gpu.cmake, docs/renut-renderer-port.md). OFF builds banjo-nx's own renderer only.
@@ -449,6 +452,12 @@ if(SASRT_HOT_CARD_RUNS)
         set_property(SOURCE src/cpu/banjo_hot_shard_${_shard}.cpp APPEND PROPERTY COMPILE_DEFINITIONS SASRT_HOT_CARD_RUNS)
     endforeach()
 endif()
+# Port 438 (Theft4-NX): merged unaligned vector loads (lvlx / lvrx / vor -> one 16-byte load).
+set(THEFT4_HOT_MERGED_LOADS ON)
+if(NOT THEFT4_HOT_MERGED_LOADS)
+    set_property(SOURCE ${BANJO_HOT_SOURCES} APPEND PROPERTY COMPILE_DEFINITIONS THEFT4_HOT_MERGED_LOADS_OFF)
+endif()
+message(STATUS "renut: merged vector loads ${THEFT4_HOT_MERGED_LOADS} (THEFT4_HOT_MERGED_LOADS)")
 # sasrt-nx (2026-11-10, port 78; its idea 27): the guard's two logged forms of every localized copy (the copy's
 # logged form and the original statements' o_* form: about two thirds of the copies' code; sasrt-nx's NRO +9.3 MB,
 # +12 %) are made only with SASRT_HOT_GUARD_FORMS. Without them (BANJO_HOT_GUARD_FORMS=0, cpu/banjo_hot_guest.h) every hook calls its

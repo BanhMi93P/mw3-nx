@@ -2,6 +2,7 @@
  * @file    gpu/guest/guest_records.cpp
  */
 #include "renut_engine/gpu/guest/guest_records.h"
+#include <rex/latched_switch.h>  // port 459
 #include "renut_engine/gpu/lean_mutex.h"  // blur-nx (2026-11-17, audit #7)
 
 #include <atomic>
@@ -193,14 +194,31 @@ void FreeRaw(void *host) {
     o1heapFree(g_heap, host);
 }
 
+// Port 452 (2026-11-30): lock-free Register and Unregister for records inside the lock-free table.
+std::atomic<bool> g_registered_before_init{false};
+
 void Register(u32 guest_va, RecordKind kind) {
+  if (banjo::renut_gpu::RecordsLockFreeOn() && !g_registered_before_init.load(std::memory_order_acquire) &&
+      Mark(guest_va, kKindMask, u8(u32(kind) + 1)))  // port 452
+    return;
   std::unique_lock lock(g_registry_mutex);
+  if (!g_base_va.load(std::memory_order_acquire))
+    g_registered_before_init.store(true, std::memory_order_release);  // port 452
+  if (banjo::renut_gpu::RecordsLockFreeOn() && Mark(guest_va, kKindMask, u8(u32(kind) + 1))) {
+    g_registry.erase(guest_va);
+    return;
+  }
   const bool added = g_registry.insert_or_assign(guest_va, kind).second;
   if (!Mark(guest_va, kKindMask, u8(u32(kind) + 1)) && added)  // rr6-nx (2026-11-08, rr6_records_lockfree)
     g_outside.fetch_add(1, std::memory_order_release);
 }
 
 void Unregister(u32 guest_va) {
+  if (banjo::renut_gpu::RecordsLockFreeOn() && !g_registered_before_init.load(std::memory_order_acquire) &&
+      Mark(guest_va, kKindMask, 0)) {  // port 452: a table address, never in the map
+    g_generation.fetch_add(1, std::memory_order_release);
+    return;
+  }
   std::unique_lock lock(g_registry_mutex);
   const bool erased = g_registry.erase(guest_va) != 0;
   if (!Mark(guest_va, kKindMask, 0) && erased)  // rr6-nx (2026-11-08, rr6_records_lockfree)
@@ -255,7 +273,8 @@ REXCVAR_DEFINE_BOOL(blur_renut_lean_rwlock, true, "Banjo/Renut",
 
 namespace renut::gpu {
 bool LeanRwlockOn() {
-  static const bool on = REXCVAR_GET(blur_renut_lean_rwlock);
+  static std::atomic<int8_t> on_latch{0};  // port 459: latched without a guard
+  const bool on = ::rex::LatchedFlag(on_latch, [&] { return bool(REXCVAR_GET(blur_renut_lean_rwlock)); });
   return on;
 }
 }  // namespace renut::gpu

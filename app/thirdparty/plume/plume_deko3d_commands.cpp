@@ -231,6 +231,7 @@ namespace plume {
         pendingBarrierInvalidate = 0;
         copyRunFenced = false;  // port 161
         sampleMaskSet = 0xFFFFFFFFu;  // port 166
+        srgbSet = 0xFFu;  // dmc_devil-nx (Deko3DOptions::srgbRegisterKept): unknown in a new list
         memoryUsed = 0;
         // banjo-nx (2026-11-21, cachedCommands): this list's kind of command memory, for all its blocks.
         memoryCachedUsed = 0;
@@ -270,6 +271,13 @@ namespace plume {
         memset(ssboBoundStages, 0, sizeof(ssboBoundStages));
         graphicsBuffersDirty = true;
         boundVtxValid = 0;  // banjo-nx (2026-10-26)
+        if (Deko3DGetOptions().vtxStateChecked) {  // asura-nx
+            boundVtxAttribCount = 0;
+            boundVtxAttribValid = false;
+            boundVtxBufStateCount = 0;
+            boundVtxBufStateValid = false;
+            drawVtxStrideMask = 0;
+        }
         framebuffer = nullptr;
         depthDirty = false;  // sasrt-nx (2026-10-21)
         viewportCount = scissorCount = 0;
@@ -776,6 +784,10 @@ namespace plume {
             if (const Deko3DTexture *t = set->imageTextures[id]) {
                 t->sampledEpoch = g_deko3dTexDropEpoch.load(std::memory_order_relaxed);
                 t->usedWaitEpoch = g_deko3dWaitEpoch.load(std::memory_order_relaxed);
+                if (const Deko3DTexture *of = t->aliasOf) {  // ssasr-nx (2026-11-28, Deko3DRowAlias): its memory's own
+                    of->sampledEpoch = t->sampledEpoch;
+                    of->usedWaitEpoch = t->usedWaitEpoch;
+                }
             }
         }
     }
@@ -1125,8 +1137,11 @@ namespace plume {
             if (p->blendCount && changed(4)) {
                 dkCmdBufBindBlendStates(cmd, 0, p->blend, p->blendCount);
                 // deko3d 0.5.0's FuncAlphaDst (see blendWords): the six registers of each target again.
+                // dmc_devil-nx (Deko3DOptions::blendWordsNeeded): only the targets whose FuncAlphaDst deko3d got wrong.
+                const bool needed_only = Deko3DGetOptions().blendWordsNeeded;
                 for (uint32_t i = 0; i < p->blendCount; i++)
-                    dkCmdBufReplayCmds(cmd, p->blendWords[i], 7);
+                    if (!needed_only || ((p->blendWordsMask >> i) & 1u))
+                        dkCmdBufReplayCmds(cmd, p->blendWords[i], 7);
             }
             if (changed(5))
                 dkCmdBufBindDepthStencilState(cmd, &p->depthStencil);
@@ -1138,8 +1153,13 @@ namespace plume {
             // buffers after the last one, so a pipeline without vertex input leaves no earlier attribute fetching from
             // a buffer that may be gone. (banjo-nx: with the same attributes and buffers as bound, nothing to do.)
             if (!Deko3DGetOptions().vsInputMask && changed(8)) {
-                dkCmdBufBindVtxAttribState(cmd, p->attribs, p->attribCount);
-                dkCmdBufBindVtxBufferState(cmd, p->vtxBuffers, p->vtxBufferCount);
+                if (Deko3DGetOptions().vtxStateChecked) {  // asura-nx
+                    bindVtxAttribStateChecked(p->attribs, p->attribCount);
+                    bindVtxBufferStateChecked(p->vtxBuffers, p->vtxBufferCount);
+                } else {
+                    dkCmdBufBindVtxAttribState(cmd, p->attribs, p->attribCount);
+                    dkCmdBufBindVtxBufferState(cmd, p->vtxBuffers, p->vtxBufferCount);
+                }
             }
             boundStateHash = p->stateHash;
         }
@@ -1147,6 +1167,8 @@ namespace plume {
         // out): the same pipeline can be bound with another variant of its vertex shader, which reads other attributes.
         if (Deko3DGetOptions().vsInputMask)
             bindVertexInput(p, want[0]);
+        else if (Deko3DGetOptions().vtxStateChecked && drawVtxStrideMask)  // asura-nx: the strides given
+            bindVtxBufferStateChecked(p->vtxBuffers, p->vtxBufferCount);
     }
 
     void Deko3DCommandList::bindVertexInput(const Deko3DGraphicsPipeline *p, const DkShader *vs) {
@@ -1155,11 +1177,18 @@ namespace plume {
         const uint32_t drop = p->fetchedAttribs & ~used;
         // The group's hash with the dropped attributes in it (0 dropped: the pipeline's own, as changed(8) has it).
         const uint64_t h = drop ? p->groupHash[8] ^ ((uint64_t(drop) + 1) * 0x9E3779B97F4A7C15ull) : p->groupHash[8];
-        if (boundGroups[8] == h)
+        const bool checked = Deko3DGetOptions().vtxStateChecked;  // asura-nx
+        if (boundGroups[8] == h) {
+            if (checked)  // asura-nx: the strides given may have changed
+                bindVtxBufferStateChecked(p->vtxBuffers, p->vtxBufferCount);
             return;
+        }
         boundGroups[8] = h;
         if (!drop) {
-            dkCmdBufBindVtxAttribState(cmd, p->attribs, p->attribCount);
+            if (checked)
+                bindVtxAttribStateChecked(p->attribs, p->attribCount);
+            else
+                dkCmdBufBindVtxAttribState(cmd, p->attribs, p->attribCount);
         } else {
             DkVtxAttribState a[32];
             memcpy(a, p->attribs, sizeof(DkVtxAttribState) * p->attribCount);
@@ -1170,10 +1199,45 @@ namespace plume {
                 st.size = DkVtxAttribSize_1x32;
                 st.type = DkVtxAttribType_Float;
             }
-            dkCmdBufBindVtxAttribState(cmd, a, p->attribCount);
+            if (checked)
+                bindVtxAttribStateChecked(a, p->attribCount);
+            else
+                dkCmdBufBindVtxAttribState(cmd, a, p->attribCount);
             bumpRound(32);  // sasrt::gpu_round::kVsInputMask: binds with attributes left unfetched
         }
-        dkCmdBufBindVtxBufferState(cmd, p->vtxBuffers, p->vtxBufferCount);
+        if (checked)
+            bindVtxBufferStateChecked(p->vtxBuffers, p->vtxBufferCount);
+        else
+            dkCmdBufBindVtxBufferState(cmd, p->vtxBuffers, p->vtxBufferCount);
+    }
+
+    void Deko3DCommandList::bindVtxAttribStateChecked(const DkVtxAttribState *states, uint32_t count) {
+        if (boundVtxAttribValid && count == boundVtxAttribCount &&
+            (count == 0 || memcmp(boundVtxAttrib, states, count * sizeof(DkVtxAttribState)) == 0))
+            return;
+        dkCmdBufBindVtxAttribState(cmd, states, count);
+        if (count)
+            memcpy(boundVtxAttrib, states, count * sizeof(DkVtxAttribState));
+        boundVtxAttribCount = count;
+        boundVtxAttribValid = true;
+    }
+
+    void Deko3DCommandList::bindVtxBufferStateChecked(const DkVtxBufferState *base, uint32_t count) {
+        DkVtxBufferState eff[16]{};
+        const uint32_t n = std::min<uint32_t>(count, 16);
+        for (uint32_t i = 0; i < n; i++) {
+            eff[i] = base[i];
+            if ((drawVtxStrideMask >> i) & 1u)
+                eff[i].stride = drawVtxStride[i];
+        }
+        if (boundVtxBufStateValid && n == boundVtxBufStateCount &&
+            (n == 0 || memcmp(boundVtxBufState, eff, n * sizeof(DkVtxBufferState)) == 0))
+            return;
+        dkCmdBufBindVtxBufferState(cmd, eff, n);
+        if (n)
+            memcpy(boundVtxBufState, eff, n * sizeof(DkVtxBufferState));
+        boundVtxBufStateCount = n;
+        boundVtxBufStateValid = true;
     }
 
     void Deko3DCommandList::setComputePipelineLayout(const RenderPipelineLayout *pipelineLayout) {
@@ -1339,11 +1403,20 @@ namespace plume {
 
     void Deko3DCommandList::setVertexBuffers(uint32_t startSlot, const RenderVertexBufferView *views, uint32_t viewCount, const RenderInputSlot *inputSlots) {
         // The strides are the pipeline's (as the Vulkan back end, which ignores inputSlots); a missing buffer reads the
-        // device's zero buffer, as Vulkan's null buffer.
-        (void)inputSlots;
+        // device's zero buffer, as Vulkan's null buffer. asura-nx (Deko3DOptions::vtxStateChecked): inputSlots' strides.
+        const bool checked = Deko3DGetOptions().vtxStateChecked;
         DkBufExtents extents[16];
         const uint32_t count = std::min<uint32_t>(viewCount, 16 - std::min<uint32_t>(startSlot, 16));
         for (uint32_t i = 0; i < count; i++) {
+            if (checked) {
+                const uint32_t slot = startSlot + i;
+                if (inputSlots != nullptr) {
+                    drawVtxStride[slot] = inputSlots[i].stride;
+                    drawVtxStrideMask |= (1u << slot);
+                } else {
+                    drawVtxStrideMask &= ~(1u << slot);
+                }
+            }
             const Deko3DBuffer *b = static_cast<const Deko3DBuffer *>(views[i].buffer.ref);
             extents[i] = (b && b->block) ? DkBufExtents{b->gpu + views[i].buffer.offset, std::max<uint32_t>(views[i].size, 4)}
                                          : DkBufExtents{device->zeroAddr, Deko3DDevice::ZeroSize};
@@ -1353,6 +1426,8 @@ namespace plume {
         if (!g_vtxDedupe) {
             if (count)
                 dkCmdBufBindVtxBuffers(cmd, startSlot, extents, count);
+            if (checked && graphicsPipeline && graphicsPipeline->vtxBufferCount)  // asura-nx
+                bindVtxBufferStateChecked(graphicsPipeline->vtxBuffers, graphicsPipeline->vtxBufferCount);
             return;
         }
         for (uint32_t i = 0; i < count;) {
@@ -1373,6 +1448,8 @@ namespace plume {
             dkCmdBufBindVtxBuffers(cmd, slot, extents + i, n);
             i += n;
         }
+        if (checked && graphicsPipeline && graphicsPipeline->vtxBufferCount)  // asura-nx
+            bindVtxBufferStateChecked(graphicsPipeline->vtxBuffers, graphicsPipeline->vtxBufferCount);
     }
 
     // ViewportTransform registers (method 0x280 + 8 * viewport): ScaleY at +1, TranslateY at +4.
@@ -1523,19 +1600,29 @@ namespace plume {
             colors[i] = &f->colors[i];
         flushBarriers();
         dkCmdBufBindRenderTargets(cmd, colors, f->colorCount, f->hasDepth ? &f->depth : nullptr);
-        writeFramebufferSrgb(cmd, f->colorCount && f->srgb[0]);
+        if (!Deko3DGetOptions().srgbRegisterKept) {
+            writeFramebufferSrgb(cmd, f->colorCount && f->srgb[0]);
+        } else {  // dmc_devil-nx: written when it changes in this list
+            const uint8_t srgb = (f->colorCount && f->srgb[0]) ? 1u : 0u;
+            if (srgbSet != srgb) {
+                writeFramebufferSrgb(cmd, srgb != 0);
+                srgbSet = srgb;
+            }
+        }
         boundTargetsSerial = f->serial;
     }
 
     void Deko3DCommandList::setDepthBias(float depthBias, float depthBiasClamp, float slopeScaledDepthBias) {
         dkCmdBufSetDepthBias(cmd, depthBias, depthBiasClamp, slopeScaledDepthBias);
         boundGroups[7] = 0;  // banjo-nx (2026-10-19): unknown for the next pipeline that sets a bias
+        boundStateHash = 0;  // port 458 (the cache-key audit): or setPipeline's equal stateHash skips the groups
     }
 
     void Deko3DCommandList::setStencilReference(uint32_t reference) {
         const Deko3DGraphicsPipeline *p = graphicsPipeline;
         dkCmdBufSetStencil(cmd, DkFace_FrontAndBack, p ? p->stencilWriteMask : 0xFF, uint8_t(reference), p ? p->stencilReadMask : 0xFF);
         boundGroups[6] = 0;  // banjo-nx (2026-10-19): unknown for the next pipeline that sets the stencil values
+        boundStateHash = 0;  // port 458: as setDepthBias
     }
 
     void Deko3DCommandList::clearColor(uint32_t attachmentIndex, RenderColor color, const RenderRect *rects, uint32_t rectsCount) {
@@ -1828,6 +1915,15 @@ namespace plume {
     }
 
     // renut-ultimate (2026-11-08, Deko3DOptions::depthResolveLazy).
+    // Port 426 (Theft4-NX; plume_deko3d.h).
+    void Deko3DInvalidateZcull(RenderCommandList *commandList) {
+        Deko3DCommandList *cl = static_cast<Deko3DCommandList *>(commandList);
+        if (!cl || !Deko3DGetOptions().zcull)
+            return;
+        cl->flushBarriers();
+        dkCmdBufBarrier(cl->cmd, DkBarrier_None, DkInvalidateFlags_Zcull);
+    }
+
     void Deko3DCommandList::deferBoundDepth() {
         if (!depthDirty)
             return;

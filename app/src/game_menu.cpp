@@ -565,13 +565,13 @@ std::vector<Setting> MakeGraphics(const std::string & /*file*/) {
     return std::atoi(rex::cvar::GetFlagByName(key).c_str());
   };
 
-  add(Tr(T_FRAMERATE), "frame_cap", false,
+  add(std::string(Tr(T_FRAMERATE)) + " (CPU/GPU)", "frame_cap", false,
       {Q(std::string(Tr(C_OFF)) + " (Stock)", "Off"), Q("60 fps", "60"),
        Q("40 fps", "40"), Q("30 fps", "30")},
       0, "Frame rate cap: Off (uncapped, Stock default), 60, 40, or 30 fps.",
       true, false);
 #if !REX_PLATFORM_SWITCH
-  add("PC Render Resolution", "renut_resolution", false,
+  add("PC Render Resolution (GPU)", "renut_resolution", false,
       {Q("854x480 (480p)", "480p"), Q("1280x720 (720p Stock)", "720p"),
        Q("1920x1080 (1080p)", "1080p"), Q("2560x1440 (1440p)", "1440p"),
        Q("3840x2160 (4K)", "4K")},
@@ -580,61 +580,61 @@ std::vector<Setting> MakeGraphics(const std::string & /*file*/) {
       "720p Stock.",
       false, true);
 #endif
-  add(Tr(T_HANDHELD), "banjo_renut_render_height_handheld", false,
+  add(std::string(Tr(T_HANDHELD)) + " (GPU)", "banjo_renut_render_height_handheld", false,
       {C("640x360", "360", "360"), C("768x432", "432", "432"),
        C("864x486", "486", "486"), C("960x540", "540", "540"),
        C("1024x576", "576", "576"), C("1088x612", "612", "612"),
        C("1152x648", "648", "648"), C("1216x684", "684", "684"),
        C("1280x720 (Stock)", "720", "720")},
       8, Tr(H_HANDHELD), true, true);
-  add(Tr(T_DYN_HANDHELD), "banjo_renut_dynamic_resolution_handheld", false,
+  add(std::string(Tr(T_DYN_HANDHELD)) + " (GPU)", "banjo_renut_dynamic_resolution_handheld", false,
       off_on(), 0,
       TrDD(H_DYN_HANDHELD, lines("banjo_renut_dynamic_handheld_low"),
            lines("banjo_renut_dynamic_handheld_high")),
       true, true);
-  add("Handheld DRS Min Height", "banjo_renut_dynamic_handheld_low", false,
+  add("Handheld DRS Min Height (GPU)", "banjo_renut_dynamic_handheld_low", false,
       {C("360p", "360", "360"), C("432p", "432", "432"),
        C("486p (Stock)", "486", "486"), C("540p", "540", "540"),
        C("576p", "576", "576"), C("612p", "612", "612")},
       2,
       "Minimum 3D render height when Handheld Dynamic Resolution scales down.",
       false, true);
-  add("Handheld DRS Max Height", "banjo_renut_dynamic_handheld_high", false,
+  add("Handheld DRS Max Height (GPU)", "banjo_renut_dynamic_handheld_high", false,
       {C("540p", "540", "540"), C("576p", "576", "576"),
        C("612p", "612", "612"), C("648p", "648", "648"),
        C("720p (Stock)", "720", "720")},
       4, "Maximum 3D render height when Handheld Dynamic Resolution scales up.",
       false, true);
-  add(Tr(T_DOCKED), "banjo_renut_render_height_docked", false,
+  add(std::string(Tr(T_DOCKED)) + " (GPU)", "banjo_renut_render_height_docked", false,
       {C("960x540", "540", "540"), C("1024x576", "576", "576"),
        C("1152x648", "648", "648"), C("1280x720 (Stock)", "720", "720"),
        C("1408x792", "792", "792"), C("1536x864", "864", "864"),
        C("1600x900", "900", "900"), C("1728x972", "972", "972"),
        C("1920x1080", "1080", "1080")},
       3, Tr(H_DOCKED), true, true);
-  add("Docked Display Output", "banjo_renut_display_height_docked", true,
+  add("Docked Display Output (GPU)", "banjo_renut_display_height_docked", true,
       {C("720p", "720", "720"), C("1080p (Stock)", "1080", "1080")}, 1,
       "Docked TV swapchain & UI output resolution (720p or 1080p). Restart "
       "required.",
       false, false);
-  add(Tr(T_DYN_DOCKED), "banjo_renut_dynamic_resolution_docked", false,
+  add(std::string(Tr(T_DYN_DOCKED)) + " (GPU)", "banjo_renut_dynamic_resolution_docked", false,
       off_on(), 0,
       TrDD(H_DYN_DOCKED, lines("banjo_renut_dynamic_docked_low"),
            lines("banjo_renut_dynamic_docked_high")),
       true, true);
-  add("Docked DRS Min Height", "banjo_renut_dynamic_docked_low", false,
+  add("Docked DRS Min Height (GPU)", "banjo_renut_dynamic_docked_low", false,
       {C("540p", "540", "540"), C("612p", "612", "612"),
        C("648p", "648", "648"), C("720p (Stock)", "720", "720"),
        C("792p", "792", "792"), C("864p", "864", "864")},
       3, "Minimum 3D render height when Docked Dynamic Resolution scales down.",
       false, true);
-  add("Docked DRS Max Height", "banjo_renut_dynamic_docked_high", false,
+  add("Docked DRS Max Height (GPU)", "banjo_renut_dynamic_docked_high", false,
       {C("720p", "720", "720"), C("864p", "864", "864"),
        C("900p", "900", "900"), C("972p", "972", "972"),
        C("1080p (Stock)", "1080", "1080")},
       4, "Maximum 3D render height when Docked Dynamic Resolution scales up.",
       false, true);
-  add("Dynamic Res GPU Target", "banjo_renut_dynamic_gpu_ms", false,
+  add("Dynamic Res GPU Target (GPU)", "banjo_renut_dynamic_gpu_ms", false,
       {C("14 ms (60fps)", "14.0", "14.0"), C("16 ms", "16.0", "16.0"),
        C("20 ms", "20.0", "20.0"), C("23 ms (Stock)", "23.0", "23.0"),
        C("26 ms", "26.0", "26.0"), C("30 ms (30fps)", "30.0", "30.0")},
@@ -642,17 +642,17 @@ std::vector<Setting> MakeGraphics(const std::string & /*file*/) {
       "GPU frame time budget above which Dynamic Resolution lowers internal "
       "resolution.",
       false, false);
-  add("Dynamic Res CPU-Aware", "sasrt_dynamic_cpu_aware", false, off_on(), 0,
+  add("Dynamic Res CPU-Aware (CPU/GPU)", "sasrt_dynamic_cpu_aware", false, off_on(), 0,
       "Allow Dynamic Resolution to reduce resolution targets even when GPU is "
       "below target if CPU lags.",
       false, false);
-  add(Tr(T_SMAA), "banjo_renut_smaa", false, off_on(), 0, Tr(H_SMAA), true,
+  add(std::string(Tr(T_SMAA)) + " (GPU)", "banjo_renut_smaa", false, off_on(), 0, Tr(H_SMAA), true,
       false);
-  add(Tr(T_MSAA), "msaa_level", false,
+  add(std::string(Tr(T_MSAA)) + " (GPU)", "msaa_level", false,
       {C(std::string(Tr(C_OFF)) + " (1x, Stock)", "1", "1"), C("2x", "2", "2"),
        C("4x", "4", "4")},
       0, Tr(H_MSAA), true, true);
-  add("Anisotropic Filter Cap", "banjo_renut_anisotropy_cap", false,
+  add("Anisotropic Filter Cap (GPU)", "banjo_renut_anisotropy_cap", false,
       {C("Stock (Game)", "0", "0"), C("1x (Off)", "1", "1"),
        C("2x Max", "2", "2"), C("4x Max", "4", "4"), C("8x Max", "8", "8"),
        C("16x Max", "16", "16")},
@@ -660,17 +660,20 @@ std::vector<Setting> MakeGraphics(const std::string & /*file*/) {
       "Cap maximum texture anisotropic filtering ratio (lower saves Switch GPU "
       "bandwidth).",
       false, false);
-  add("Anisotropic Filter Floor", "renut_anisotropic_filtering", false,
+  add("Anisotropic Filter Floor (GPU)", "renut_anisotropic_filtering", false,
       {Q("Stock (Game)", "Game"), Q("2x Min", "2x"), Q("4x Min", "4x"),
        Q("8x Min", "8x"), Q("16x Min", "16x")},
       0,
       "Force at least this minimum anisotropic filtering ratio on 3D textures.",
       false, false);
-  add("Post-Process Precision", "renut_post_process_precision", false,
+  add("Post-Process Precision (GPU)", "renut_post_process_precision", false,
       {Q("Stock (Game)", "Game"), Q("High (16-bit)", "High")}, 0,
       "Precision of bloom/DoF/post-process render targets: Game (8-bit Stock) "
       "or High (16-bit).",
       false, true);
+  add("VSync (GPU)", "renut_vsync", false, off_on(), 0,
+      "Synchronize swapchain presentation to display refresh (Stock: Off).",
+      true, false);
 
   // MW3 engine graphics dvars (ALL default to "Stock")
   for (const mw3::gfx::DvarSpec &spec : mw3::gfx::AllDvarSpecs()) {

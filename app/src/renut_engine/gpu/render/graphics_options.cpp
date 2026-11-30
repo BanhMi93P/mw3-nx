@@ -169,7 +169,9 @@ Latched g_latched;
 
 } // namespace
 
-void LatchGraphicsOptionsLocked() {
+bool LatchGraphicsOptionsLocked() {
+  static bool latched_once = false;  // port 458: the first latch is not a change
+  const Latched before = g_latched;
   const std::string &shadows = REXCVAR_GET(renut_shadow_resolution);
   g_latched.shadow_follows_resolution = shadows == "Resolution" || shadows.empty();
   g_latched.shadow_scale = {};
@@ -188,6 +190,14 @@ void LatchGraphicsOptionsLocked() {
   const int anisotropy = std::atoi(REXCVAR_GET(renut_anisotropic_filtering).c_str());
   g_latched.min_anisotropy = anisotropy >= 2 ? uint32_t(anisotropy) : 1;
   g_latched.high_precision_post = REXCVAR_GET(renut_post_process_precision) != "Game";
+  const bool changed = latched_once &&
+                       (before.shadow_follows_resolution != g_latched.shadow_follows_resolution ||
+                        !(before.shadow_scale == g_latched.shadow_scale) ||
+                        before.full_ambient_occlusion != g_latched.full_ambient_occlusion ||
+                        before.min_anisotropy != g_latched.min_anisotropy ||
+                        before.high_precision_post != g_latched.high_precision_post);
+  latched_once = true;
+  return changed;
 }
 
 RenderScale SurfaceRenderScale(const d3d::SurfaceDesc &desc, RenderScale resolution) {

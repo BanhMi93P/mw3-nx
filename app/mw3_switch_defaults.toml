@@ -59,6 +59,11 @@ kernel_critsec_spin = 128
 global_lock_spin = 32
 thread_event_spin = 16
 thread_semaphore_address_wait = true
+kernel_critsec_pcr_owner = true
+kernel_critsec_direct_futex = true
+kernel_spinlock_raw_direct = true
+kernel_handle_lookup_striped = true
+thread_mutant_acquire_fast = true
 
 # Deko3D >40 FPS performance optimizations
 banjo_deko3d_depth_handover = true

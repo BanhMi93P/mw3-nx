@@ -1195,6 +1195,9 @@ extern "C" void RexSwitchPerfToggleAb(void);
  *
  * It fires once per press, not while held: each shortcut stores its bit in
  * slot.menu_shortcuts with the state from the previous poll.
+ *
+ * Port 423: a shortcut whose buttons are all in input_menu_combo is the game
+ * menu's alone and opens nothing here.
  */
 void SwitchInputDriver::DispatchMenuShortcuts(Slot &slot, uint64_t held) {
   struct Shortcut {
@@ -1209,10 +1212,19 @@ void SwitchInputDriver::DispatchMenuShortcuts(Slot &slot, uint64_t held) {
       {HidNpadButton_Left, rex::ui::VirtualKey::kF7},
   };
 
+  // Port 423 (2026-11-30; Theft4-NX's game-menu combo collision): a shortcut
+  // whose buttons equal or fall inside input_menu_combo belongs to the game menu alone.
+  const uint64_t game_menu_combo =
+      g_game_menu_combo.load(std::memory_order_relaxed);
+  auto game_menus = [game_menu_combo](uint64_t buttons) {
+    return game_menu_combo != 0 && (buttons & ~game_menu_combo) == 0;
+  };
+
   const bool modifier = (held & kModifier) == kModifier;
   for (size_t i = 0; i < std::size(kShortcuts); ++i) {
     const uint64_t bit = uint64_t(1) << i;
-    const bool now = modifier && (held & kShortcuts[i].button) != 0;
+    const bool now = modifier && (held & kShortcuts[i].button) != 0 &&
+                     !game_menus(kModifier | kShortcuts[i].button); // port 423
     const bool before = (slot.menu_shortcuts & bit) != 0;
     if (now && !before) {
       /*
@@ -1255,7 +1267,9 @@ void SwitchInputDriver::DispatchMenuShortcuts(Slot &slot, uint64_t held) {
   if (!triggers && slot.trigger_seen) {
     const uint64_t seen = slot.trigger_seen;
     slot.trigger_seen = 0;
-    if (seen == HidNpadButton_ZL) {
+    if (game_menus(kModifier | seen)) { // port 423
+      REXLOG_INFO("menu shortcut: none (L+R and triggers are in input_menu_combo)");
+    } else if (seen == HidNpadButton_ZL) {
       RexSwitchPerfToggleAb();
       REXLOG_INFO("menu shortcut: GPU A/B tests");
     } else if (seen == HidNpadButton_ZR) {

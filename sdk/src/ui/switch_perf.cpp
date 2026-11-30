@@ -60,6 +60,7 @@ extern "C" void RexSwitchRefreshNamedTables(void);
 extern "C" int RexSwitchSystemCoreMode(void);
 extern "C" unsigned RexSwitchAppCoreMask(void);
 extern "C" bool RexSwitchCoreIdleSample(int core, unsigned long long* idle_ticks, unsigned long long* at_ticks);
+extern "C" void (*RexSwitchNvRetryLogHook)(const char* line) = nullptr;
 #include "rex/ui/switch_saltynx.h"
 #include "rex/ui/switch_sysclk.h"
 
@@ -127,6 +128,7 @@ namespace {
 // banjo-nx (2026-11-01, the public build; port 230): whether rex_profile.log is written (logging on, or stack
 // sampling).
 bool g_write_reports = true;
+std::atomic<bool> g_perf_add_on{true};  // port 459: RexSwitchPerfAdd's counting, g_write_reports once latched
 
 // In <NRO folder>/logs/rex/ (switch_crash_hooks.c computes it at startup).
 std::string ReportPath() {
@@ -1162,6 +1164,7 @@ void ProfilerMain(void*) {
   // banjo-nx (2026-11-01, the public build; port 230): rex_profile.log only with logging on (log_level not "off"),
   // or with stack sampling; port 193's copy of the last one only then too.
   g_write_reports = rex::cvar::GetFlagByName("log_level") != "off" || sample_stacks;
+  g_perf_add_on.store(g_write_reports, std::memory_order_relaxed);  // port 459
   // Port 193 (TFU-nx's): the last launch's report kept as rex_profile.prev.log, and the build stamp first.
   if (g_write_reports) {
     const std::string prev = std::string(RexSwitchLogDir()) + "rex_profile.prev.log";
@@ -1654,7 +1657,7 @@ void RexSwitchPerfCount(unsigned id) {
  * 21 clipped audio samples, 22 audio buffers with a peak of 0.98 or more.
  */
 void RexSwitchPerfAdd(unsigned id, u64 value) {
-  if (id < kCounterCount) {
+  if (id < kCounterCount && g_perf_add_on.load(std::memory_order_relaxed)) {
     CounterOf(id).fetch_add(value, std::memory_order_relaxed);
   }
 }

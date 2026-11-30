@@ -13,6 +13,7 @@
 #pragma GCC diagnostic ignored "-Wunused-parameter"
 
 #include <algorithm>
+#include <rex/latched_switch.h>  // port 459
 #include <array>  // port 59: the multiple waits' objects
 #include <atomic>
 #include <chrono>
@@ -40,6 +41,7 @@
 #include <rex/system/xtypes.h>
 #include <rex/thread/atomic.h>
 #include <rex/thread/mutex.h>
+#include <rex/kernel/guest_block_hook.h>  // ssasr-nx (the thread batch F3)
 
 REXCVAR_DEFINE_BOOL(thread_suspend_log, false, "Kernel",
                     "Diagnostic (culdcept-nx, 2026-11-19): log every NtResumeThread and every NtSuspendThread a thread "
@@ -404,6 +406,7 @@ u32 KeQueryPerformanceFrequency_entry() {
 }
 
 u32 KeDelayExecutionThread_entry(u32 processor_mode, u32 alertable, mapped_u64 interval_ptr) {
+  rex::kernel::RunGuestBlockHook();  // ssasr-nx (the thread batch F3): a held draw run published first
   XThread* thread = XThread::GetCurrentThread();
 
   if (alertable) {
@@ -420,6 +423,7 @@ u32 KeDelayExecutionThread_entry(u32 processor_mode, u32 alertable, mapped_u64 i
 }
 
 u32 NtYieldExecution_entry() {
+  rex::kernel::RunGuestBlockHook();  // ssasr-nx (the thread batch F3): a held draw run published first
   rex::thread::MaybeYield();
   return X_STATUS_SUCCESS;
 }
@@ -849,6 +853,7 @@ u32 NtCancelTimer_entry(u32 timer_handle, mapped_u32 current_state_ptr) {
 
 uint32_t xeKeWaitForSingleObject(void* object_ptr, uint32_t wait_reason, uint32_t processor_mode,
                                  uint32_t alertable, uint64_t* timeout_ptr) {
+  rex::kernel::RunGuestBlockHook();  // ssasr-nx (the thread batch F3): a held draw run published first
   auto object = XObject::GetNativeObject<XObject>(REX_KERNEL_STATE(), object_ptr);
 
   if (!object) {
@@ -882,6 +887,7 @@ u32 KeWaitForSingleObject_entry(mapped_void object_ptr, u32 wait_reason, u32 pro
 
 u32 NtWaitForSingleObjectEx_entry(u32 object_handle, u32 wait_mode, u32 alertable,
                                   mapped_u64 timeout_ptr) {
+  rex::kernel::RunGuestBlockHook();  // ssasr-nx (the thread batch F3): a held draw run published first
   X_STATUS result = X_STATUS_SUCCESS;
 
   auto object = REX_KERNEL_OBJECTS()->LookupObject<XObject>(object_handle);
@@ -904,6 +910,7 @@ static constexpr uint32_t kInlineWaitObjects = 64;
 u32 KeWaitForMultipleObjects_entry(u32 count, mapped_u32 objects_ptr, u32 wait_type,
                                    u32 wait_reason, u32 processor_mode, u32 alertable,
                                    mapped_u64 timeout_ptr, mapped_void wait_block_array_ptr) {
+  rex::kernel::RunGuestBlockHook();  // ssasr-nx (the thread batch F3): a held draw run published first
   assert_true(wait_type <= 1);
 
   // port 59 (2026-11-10, from LostOdysseyRecomp 299ac550): no heap allocation per call: up to 64 objects
@@ -939,6 +946,7 @@ u32 KeWaitForMultipleObjects_entry(u32 count, mapped_u32 objects_ptr, u32 wait_t
 uint32_t xeNtWaitForMultipleObjectsEx(uint32_t count, rex::be<uint32_t>* handles,
                                       uint32_t wait_type, uint32_t wait_mode, uint32_t alertable,
                                       uint64_t* timeout_ptr) {
+  rex::kernel::RunGuestBlockHook();  // ssasr-nx (the thread batch F3): a held draw run published first
   assert_true(wait_type <= 1);
 
   // port 59 (2026-11-10, from LostOdysseyRecomp 299ac550): no heap allocation per call: up to 64 objects
@@ -975,9 +983,22 @@ u32 NtWaitForMultipleObjectsEx_entry(u32 count, mapped_u32 handles, u32 wait_typ
                                       timeout_ptr ? &timeout : nullptr);
 }
 
-u32 NtSignalAndWaitForSingleObjectEx_entry(u32 signal_handle, u32 wait_handle, u32 alertable,
-                                           u32 r6, mapped_u64 timeout_ptr) {
+// Port 398 (tekken6-nx v1.0.1, xsaja/tekken6-nx, GPL-3.0; kernel_sigwait_alertable_r6): the arguments are
+// (SignalHandle r3, WaitHandle r4, WaitMode r5, Alertable r6, Timeout r7), as NtWaitForSingleObjectEx's (handle,
+// wait_mode, alertable, timeout) with the signal handle in front. r5 (WaitMode, 1 in the games' calls) was taken as
+// Alertable, so every SignalObjectAndWait waited alertable (in slices, and could return USER_APC).
+REXCVAR_DEFINE_BOOL(kernel_sigwait_alertable_r6, true, "Kernel",
+                    "NtSignalAndWaitForSingleObjectEx takes Alertable from r6, its 4th argument (r5 is WaitMode), as "
+                    "the 360 does (tekken6-nx). false: r5 taken as Alertable, as before (every SignalObjectAndWait "
+                    "alertable)")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+u32 NtSignalAndWaitForSingleObjectEx_entry(u32 signal_handle, u32 wait_handle, u32 r5_wait_mode,
+                                           u32 r6_alertable, mapped_u64 timeout_ptr) {
+  rex::kernel::RunGuestBlockHook();  // ssasr-nx (the thread batch F3): a held draw run published first
   X_STATUS result = X_STATUS_SUCCESS;
+  static std::atomic<int8_t> alertable_from_r6_latch{0};  // port 459: latched without a guard  // port 398
+  const bool alertable_from_r6 = ::rex::LatchedFlag(alertable_from_r6_latch, [&] { return bool(REXCVAR_GET(kernel_sigwait_alertable_r6)); });
+  const u32 alertable = alertable_from_r6 ? r6_alertable : r5_wait_mode;
 
   auto signal_object = REX_KERNEL_OBJECTS()->LookupObject<XObject>(signal_handle);
   auto wait_object = REX_KERNEL_OBJECTS()->LookupObject<XObject>(wait_handle);
@@ -1187,23 +1208,117 @@ void KfRaiseIrql_raw(PPCContext& ctx, uint8_t* base) {
   ctx.r3.u64 = static_cast<uint32_t>(old_irql);
 }
 
+// Port 422 (2026-11-30; Theft4-NX's direct spin locks, its U25 commit 877c7a52): the four spin-lock raw bodies below
+// are reached from the generated code only (REX_HOOK_RAW at the end of this file), with the calling thread's own
+// context, where port 201's IsCurrentGuestContext is always true but costs two ThreadState::Get a call (Theft4's
+// console profile of its audio mixer: the spin-lock calls ~6 % of the samples, most of it that check). With the key
+// they take the PCR at the caller's r13 directly: the same IRQL reads and writes, the same owner word, the same r3,
+// and the lock word through the same rex::thread::atomic_cas / atomic_store_release as xeKeKf* (their ordering and
+// g_rex_atomic_legacy_barrier as before; Theft4's own acquire / release atomics are not taken). The host paths
+// (xeKeKf* from XThread::EnqueueApc and the _entry shims) keep port 201's check. Off the Switch the check stays as a
+// debug check of what the direct path assumes (r13 is the calling thread's PCR): a context that is not the thread's own
+// and whose r13 is not the thread's either is logged once and takes port 201's path. A copy of the thread's own
+// context (rex::CallFrame, e.g. the game menu's guest calls in cvar_menu.cpp: r13 copied from the thread's) passes, so
+// the PC runs what the Switch runs there (port 201 gave it the owner 0xFFFFFFFF and no IRQL change). Key off: xeKeKf*,
+// as before.
+REXCVAR_DEFINE_BOOL(kernel_spinlock_raw_direct, true, "Kernel",
+                    "The spin-lock exports' raw bodies (called from the game's code with its own context) take the PCR "
+                    "from the caller's r13 without port 201's own-context check, two thread-state lookups a call; "
+                    "off the Switch a check still runs: an r13 that is not the calling thread's PCR is logged once and "
+                    "takes port 201's path. false: through xeKeKfAcquireSpinLock / xeKeKfReleaseSpinLock, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
+namespace {
+// Port 422: true when the raw body may take the caller's r13 as its own PCR.
+// Port 455 (2026-11-30; found by the review of the day's ports): the key latched in a plain byte (2: not read yet), not
+// a function-local static: the SDK builds with thread-safe statics, so that was a load-acquire and a branch on every
+// guest spin-lock call. A late latch is the same: both paths do the same on the caller's own context.
+std::atomic<uint8_t> g_spin_direct{2};
+[[gnu::noinline]] bool LatchSpinDirect() {
+  const bool on = REXCVAR_GET(kernel_spinlock_raw_direct);
+  g_spin_direct.store(on ? 1 : 0, std::memory_order_relaxed);
+  return on;
+}
+[[gnu::always_inline]] inline bool RawSpinDirect([[maybe_unused]] PPCContext& ctx) {
+  const uint8_t latched = g_spin_direct.load(std::memory_order_relaxed);
+  const bool direct = latched == 2 ? LatchSpinDirect() : latched != 0;
+  if (!direct) return false;
+#if !defined(__SWITCH__)
+  if (!IsCurrentGuestContext(&ctx)) [[unlikely]] {
+    runtime::ThreadState* const ts = runtime::ThreadState::Get();
+    const PPCContext* const own = ts ? ts->context() : nullptr;
+    if (!own || static_cast<uint32_t>(own->r13.u64) != static_cast<uint32_t>(ctx.r13.u64)) {
+      static std::atomic<bool> logged{false};
+      if (!logged.exchange(true, std::memory_order_relaxed))
+        REXKRNL_WARN("kernel_spinlock_raw_direct: a spin-lock export reached with r13 {:08X}, not the calling "
+                     "thread's PCR ({:08X}): port 201's path taken (logged once)",
+                     static_cast<uint32_t>(ctx.r13.u64), own ? static_cast<uint32_t>(own->r13.u64) : 0u);
+      return false;
+    }
+  }
+#endif
+  return true;
+}
+
+// xeKeKfAcquireSpinLock's lock word for its own context (pcr_addr: the caller's r13).
+[[gnu::always_inline]] inline void RawSpinAcquire(X_KSPINLOCK* lock, uint32_t pcr_addr) {
+  const uint32_t self = rex::byte_swap(pcr_addr);
+  assert_true(lock->prcb_of_owner.value != self);  // self-deadlock detection
+  while (!rex::thread::atomic_cas(0u, self, &lock->prcb_of_owner.value)) {
+    rex::thread::MaybeYield();
+  }
+}
+
+// xeKeKfReleaseSpinLock's lock word for its own context.
+[[gnu::always_inline]] inline void RawSpinRelease(X_KSPINLOCK* lock, [[maybe_unused]] uint32_t pcr_addr) {
+  assert_true(lock->prcb_of_owner == pcr_addr);
+  rex::thread::atomic_store_release(0u, &lock->prcb_of_owner.value);
+}
+}  // namespace
+
 void KfAcquireSpinLock_raw(PPCContext& ctx, uint8_t* base) {
   auto* lock = rex::memory::GuestPtr<X_KSPINLOCK*>(base, ctx.r3.u32);
+  if (RawSpinDirect(ctx)) {  // port 422: xeKfRaiseIrql(IRQL_DISPATCH), then the lock
+    const uint32_t pcr_addr = static_cast<uint32_t>(ctx.r13.u64);
+    auto* pcr = rex::memory::GuestPtr<X_KPCR*>(base, pcr_addr);
+    const uint8_t old_irql = pcr->current_irql;
+    pcr->current_irql = IRQL_DISPATCH;
+    RawSpinAcquire(lock, pcr_addr);
+    ctx.r3.u64 = static_cast<uint32_t>(old_irql);
+    return;
+  }
   ctx.r3.u64 = xeKeKfAcquireSpinLock(&ctx, lock);
 }
 
 void KfReleaseSpinLock_raw(PPCContext& ctx, uint8_t* base) {
   auto* lock = rex::memory::GuestPtr<X_KSPINLOCK*>(base, ctx.r3.u32);
+  if (RawSpinDirect(ctx)) {  // port 422: the lock, then xeKfLowerIrql below IRQL_DISPATCH
+    const uint32_t pcr_addr = static_cast<uint32_t>(ctx.r13.u64);
+    const uint32_t old_irql = ctx.r4.u32;
+    RawSpinRelease(lock, pcr_addr);
+    if (old_irql < IRQL_DISPATCH) {
+      rex::memory::GuestPtr<X_KPCR*>(base, pcr_addr)->current_irql = static_cast<uint8_t>(old_irql);
+    }
+    return;
+  }
   xeKeKfReleaseSpinLock(&ctx, lock, ctx.r4.u32);
 }
 
 void KeAcquireSpinLockAtRaisedIrql_raw(PPCContext& ctx, uint8_t* base) {
   auto* lock = rex::memory::GuestPtr<X_KSPINLOCK*>(base, ctx.r3.u32);
+  if (RawSpinDirect(ctx)) {  // port 422 (no IRQL change; r3 left as it was, as before)
+    RawSpinAcquire(lock, static_cast<uint32_t>(ctx.r13.u64));
+    return;
+  }
   xeKeKfAcquireSpinLock(&ctx, lock, false);
 }
 
 void KeReleaseSpinLockFromRaisedIrql_raw(PPCContext& ctx, uint8_t* base) {
   auto* lock = rex::memory::GuestPtr<X_KSPINLOCK*>(base, ctx.r3.u32);
+  if (RawSpinDirect(ctx)) {  // port 422 (no IRQL change)
+    RawSpinRelease(lock, static_cast<uint32_t>(ctx.r13.u64));
+    return;
+  }
   xeKeKfReleaseSpinLock(&ctx, lock, 0, false);
 }
 
