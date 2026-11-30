@@ -131,6 +131,7 @@ struct UiTarget {
 // depth: the menus' 3D icons) the depth target's bound with it.
 UiTarget g_ui, g_ui_depth;
 bool g_composite_seen = false;
+bool g_mw3_scene_600p_drawn = false;
 uint32_t g_frames_without_composite = kMenuFrames;
 
 struct FramebufferKey {
@@ -959,6 +960,7 @@ void LatchResolutionScaleLocked() {
             ? 0
             : std::min(g_frames_without_composite + 1, kMenuFrames);
     g_composite_seen = false;
+    g_mw3_scene_600p_drawn = false;
     ui = display_scale;
     scale =
         g_frames_without_composite < kMenuFrames ? render_scale : display_scale;
@@ -1171,8 +1173,7 @@ REXCVAR_DEFINE_BOOL(
     "the height steps down only "
     "when the GPU's time is above both, and up while the next step is "
     "predicted under 85 % of the larger "
-    "(from sasrt-nx). Off: the budget alone, as before")
-    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+    "(from sasrt-nx). Off: the budget alone, as before");
 // sasrt-nx (2026-11-09, the user: "raise it if there's 1.0 ms of room for 1
 // second"): the next step is taken when its predicted time is at least this far
 // under the budget for banjo_renut_dynamic_up_s in a row (in place of "under 85
@@ -1245,7 +1246,7 @@ void NoteGpuFrameForDynamicResolution(double gpu_ms) {
   double budget = DynamicGpuMs();
   // sasrt-nx (2026-11-09, sasrt_dynamic_cpu_aware; port 52): the CPU side's
   // time a frame, when longer, as the budget.
-  static const bool cpu_aware = REXCVAR_GET(sasrt_dynamic_cpu_aware);
+  const bool cpu_aware = REXCVAR_GET(sasrt_dynamic_cpu_aware);
   if (cpu_aware) {
     static double cpu_average = 0.0;
     const frame_stats::Snapshot fs = frame_stats::Get();
@@ -1967,6 +1968,13 @@ RenderScale UiScale() { return g_ui_scale; }
 bool UiRedirectedLocked() { return g_ui.redirect; }
 
 void NoteCompositeLocked() { g_composite_seen = true; }
+void NoteMw3Scene600pLocked() { g_mw3_scene_600p_drawn = true; }
+bool HasMw3Scene600pLocked() { return g_mw3_scene_600p_drawn; }
+bool TakeMw3Scene600pLocked() {
+  const bool was = g_mw3_scene_600p_drawn;
+  g_mw3_scene_600p_drawn = false;
+  return was;
+}
 
 void RedirectToUiSurfaceLocked() {
   if (g_ui.scene && g_ui.surface && g_ui.surface->texture && !g_ui.redirect) {

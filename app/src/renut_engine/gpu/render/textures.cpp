@@ -2806,6 +2806,7 @@ uint32_t SamplerSlotLocked(const TextureFetch &fetch, RenderScale lod_scale) {
     u32 words[4] = {};
     RenderScale lod_scale;
     uint32_t min_anisotropy = 1;
+    uint32_t anisotropy_cap = 0;
     // sasrt-nx (2026-11-11, port 75; its formats batch, row 38: renut_float32_point_filter): the format is not in the
     // words
     bool f32_point = false;
@@ -2813,6 +2814,7 @@ uint32_t SamplerSlotLocked(const TextureFetch &fetch, RenderScale lod_scale) {
   };
   static Memo memo[256];
   const uint32_t min_anisotropy = MinAnisotropy();
+  const uint32_t anisotropy_cap = AnisotropyCap();
   // Mask only the sampler-relevant fields (Address, Mag/Min/MipFilter, Anisotropy, Min/MaxMipLevel, LodBias,
   // BorderColor) so per-texture MipAddress/Pitch/Swizzle differences hit the same sampler memo entry.
   const u32 words[4] = {fetch.dword[0] & 0x0007FC00u, fetch.dword[3] & 0x0FF80000u,
@@ -2822,13 +2824,15 @@ uint32_t SamplerSlotLocked(const TextureFetch &fetch, RenderScale lod_scale) {
   Memo &entry = memo[(words[0] * 0x9E3779B1u ^ words[1] * 0x85EBCA6Bu ^ words[2] * 0xC2B2AE35u ^
                       words[3] * 0x1B873593u ^ lod_scale.code * 0x27D4EB2Fu ^ (f32_point ? 0x5BD1E995u : 0u)) >> 24];
   if (entry.valid && entry.lod_scale == lod_scale && entry.min_anisotropy == min_anisotropy &&
-      entry.f32_point == f32_point && std::memcmp(entry.words, words, sizeof(words)) == 0)
+      entry.anisotropy_cap == anisotropy_cap && entry.f32_point == f32_point &&
+      std::memcmp(entry.words, words, sizeof(words)) == 0)
     return entry.slot;
   const uint32_t slot = SamplerSlotUncached(fetch, lod_scale);
   entry.valid = true;
   std::memcpy(entry.words, words, sizeof(words));
   entry.lod_scale = lod_scale;
   entry.min_anisotropy = min_anisotropy;
+  entry.anisotropy_cap = anisotropy_cap;
   entry.f32_point = f32_point;  // sasrt-nx (2026-11-11, port 75; its formats batch, row 38)
   entry.slot = slot;
   return slot;

@@ -1,5 +1,7 @@
 // MW3 host CRT, error logging, and Worker2 anti-spin hooks.
 #include <algorithm>
+#include <atomic>
+#include <cmath>
 #include <csetjmp>
 #include <cstdint>
 #include <cstring>
@@ -38,8 +40,15 @@ std::string_view SafeGuestString(const uint8_t *base, uint32_t va) {
 } // namespace
 
 #ifdef MW3_BUILD_MP
+constexpr uint32_t kMw3ClientUiBase = 0x82713610u;
+constexpr uint32_t kMw3ClientUiStride = 484u;
+constexpr uint32_t kMw3OffKeyCatchers = 84u;
+constexpr uint32_t kMw3OffConnState = 92u;
 #define MW3_HOOK_MEMSET sub_82558350
+#define MW3_HOOK_MEMMOVE sub_82558490
 #define MW3_HOOK_MEMCPY sub_82558550
+#define MW3_HOOK_FLOOR sub_82558180
+#define MW3_HOOK_POW sub_8255AB48
 #define MW3_HOOK_COM_ERROR sub_822A17F8
 #define MW3_IMP_COM_ERROR __imp__sub_822A17F8
 #define MW3_HOOK_SYS_ERROR sub_82360158
@@ -54,8 +63,15 @@ std::string_view SafeGuestString(const uint8_t *base, uint32_t va) {
 #define MW3_W2_CMDLIST_VA 0x83EEDC74u
 #define MW3_W2_TABLE_VA 0x825BBF78u
 #else
+constexpr uint32_t kMw3ClientUiBase = 0x8275E560u;
+constexpr uint32_t kMw3ClientUiStride = 408u;
+constexpr uint32_t kMw3OffKeyCatchers = 4u;
+constexpr uint32_t kMw3OffConnState = 12u;
 #define MW3_HOOK_MEMSET sub_824C9E80
+#define MW3_HOOK_MEMMOVE sub_824C9F20
 #define MW3_HOOK_MEMCPY sub_824C9FE0
+#define MW3_HOOK_FLOOR sub_824C9C10
+#define MW3_HOOK_POW sub_824CCF98
 #define MW3_HOOK_COM_ERROR sub_8229F290
 #define MW3_IMP_COM_ERROR __imp__sub_8229F290
 #define MW3_HOOK_SYS_ERROR sub_82334410
@@ -78,6 +94,25 @@ inline bool TouchesPhysicalView(uint32_t addr, uint32_t len) noexcept {
   if (addr >= 0x80000000u && end <= 0xA0000000ull)
     return false;
   return true;
+}
+
+static std::atomic<uint8_t *> g_mw3_guest_base{nullptr};
+
+void Mw3SetGuestBase(uint8_t *base) {
+  g_mw3_guest_base.store(base, std::memory_order_release);
+}
+
+bool Mw3IsInGameplay(uint32_t player_index) {
+  uint8_t *base = g_mw3_guest_base.load(std::memory_order_acquire);
+  if (!base)
+    return false;
+  const uint32_t idx = player_index < 4u ? player_index : 0u;
+  const uint32_t client_va = kMw3ClientUiBase + idx * kMw3ClientUiStride;
+  const uint32_t catchers =
+      rex::memory::load_and_swap<uint32_t>(GuestRaw(base, client_va + kMw3OffKeyCatchers));
+  const uint32_t conn_state =
+      rex::memory::load_and_swap<uint32_t>(GuestRaw(base, client_va + kMw3OffConnState));
+  return conn_state >= 10u && (catchers & 0x10u) == 0u;
 }
 
 // void* memset(void* dst, int val, size_t len)
@@ -108,6 +143,29 @@ REX_HOOK_RAW(MW3_HOOK_MEMCPY) {
       rex::memory::MarkStoreCardsAt(base, dst, len);
   }
   ctx.r3.u64 = dst;
+}
+
+// void* memmove(void* dst, const void* src, size_t len)
+REX_HOOK_RAW(MW3_HOOK_MEMMOVE) {
+  const uint32_t dst = ctx.r3.u32;
+  const uint32_t src = ctx.r4.u32;
+  const uint32_t len = ctx.r5.u32;
+  if (dst && src && len && dst != src) {
+    std::memmove(GuestRaw(base, dst), GuestRaw(base, src), len);
+    if (TouchesPhysicalView(dst, len))
+      rex::memory::MarkStoreCardsAt(base, dst, len);
+  }
+  ctx.r3.u64 = dst;
+}
+
+// double floor(double x)
+REX_HOOK_RAW(MW3_HOOK_FLOOR) {
+  ctx.f1.f64 = std::floor(ctx.f1.f64);
+}
+
+// double pow(double x, double y)
+REX_HOOK_RAW(MW3_HOOK_POW) {
+  ctx.f1.f64 = std::pow(ctx.f1.f64, ctx.f2.f64);
 }
 
 // void GPU_MemoryMove(void* dst, const void* src, uint32_t size, BOOL flush)

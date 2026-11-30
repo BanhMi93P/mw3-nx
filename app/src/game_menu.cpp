@@ -29,6 +29,7 @@
 
 #include "game_menu_fonts.h"
 #include "game_menu_text.h" // blur-nx (2026-11-18): the menu's text in the Xbox 360's twelve languages
+#include "mw3_graphics_dvars.h"
 
 #include <rex/system/flags.h>           // rex::system::EffectiveLanguage
 #include <rex/system/util/xdbf_utils.h> // the game's own languages (its XDBF)  // blur-nx (2026-11-18): Dear ImGui's misc/fonts, embedded by CMake (app/CMakeLists.txt)
@@ -418,6 +419,7 @@ Choice Q(std::string label,
   return {std::move(label), std::move(raw), std::move(toml)};
 }
 constexpr const char *kResetKey = "#reset";
+constexpr const char *kResetGraphicsKey = "#reset_graphics";
 constexpr const char *kFrameDiagKey = "__capture_frame_diag__";
 constexpr const char *kUsernameKey = "mw3_username";
 
@@ -430,11 +432,6 @@ std::vector<Setting> MakeSettings(const std::string &file) {
   auto add = [&](int label, std::string key, bool restart,
                  std::vector<Choice> choices, int def, std::string help,
                  bool always_in_file = true) {
-    // renut-ultimate (2026-11-19, port 189; sasrt-nx's): no row for a key this
-    // build does not define (Katamari's frame_cap in a port that took
-    // app/src/katamari_keys.cpp out; four_core_mode and the Joy-Con keys off
-    // the Switch), so a port needs no edit here. The file keeps any such line
-    // as it is.
     if (!rex::cvar::GetFlagInfo(key))
       return;
     Setting x;
@@ -451,82 +448,48 @@ std::vector<Setting> MakeSettings(const std::string &file) {
     return std::vector<Choice>{C(Tr(C_ON), "true", "true"),
                                C(Tr(C_OFF), "false", "false")};
   };
-  // The languages by their own names (the file's value in English).
   std::vector<Choice> languages = {Q(Tr(C_SYSTEM), "System")};
   for (int i = 0; i < kMenuLanguages; ++i)
     languages.push_back(Q(kMenuLanguageNames[i], kMenuLanguageKeys[i]));
   add(T_LANGUAGE, "language", true, languages, 0, Tr(H_LANGUAGE));
-  add(T_FRAMERATE, "frame_cap", false,
-      {Q("30 fps", "30"), Q("60 fps", "60"), Q(Tr(C_OFF), "Off")}, 0,
-      Tr(H_FRAMERATE));
-  add(T_HANDHELD, "banjo_renut_render_height_handheld", false,
-      {C("960x540", "540", "540"), C("1024x576", "576", "576"),
-       C("1088x612", "612", "612"), C("1152x648", "648", "648"),
-       C("1216x684", "684", "684"), C("1280x720", "720", "720")},
-      5, Tr(H_HANDHELD));
-  // rr6-nx (2026-11-22, the user: "a separate toggle for handheld and docked
-  // dynamic resolution"): each mode's switch under its fixed resolution; the
-  // help says its range (banjo_renut_dynamic_*_low / _high, as set).
-  const auto lines = [](const char *key) {
-    return std::atoi(rex::cvar::GetFlagByName(key).c_str());
-  };
-  add(T_DYN_HANDHELD, "banjo_renut_dynamic_resolution_handheld", false,
-      on_off(), 1,
-      TrDD(H_DYN_HANDHELD, lines("banjo_renut_dynamic_handheld_low"),
-           lines("banjo_renut_dynamic_handheld_high")));
-  add(T_DOCKED, "banjo_renut_render_height_docked", false,
-      {C("1280x720", "720", "720"), C("1408x792", "792", "792"),
-       C("1536x864", "864", "864"), C("1600x900", "900", "900"),
-       C("1664x936", "936", "936"), C("1728x972", "972", "972"),
-       C("1792x1008", "1008", "1008"), C("1920x1080", "1080", "1080")},
-      5, Tr(H_DOCKED));
-  add(T_DYN_DOCKED, "banjo_renut_dynamic_resolution_docked", false, on_off(), 0,
-      TrDD(H_DYN_DOCKED, lines("banjo_renut_dynamic_docked_low"),
-           lines("banjo_renut_dynamic_docked_high")));
   add(T_RUMBLE, "input_rumble", false, on_off(), 0, Tr(H_RUMBLE),
       /*always_in_file=*/false);
-  add(T_SMAA, "banjo_renut_smaa", false, on_off(), 0, Tr(H_SMAA));
-  constexpr int kMsaaDefault = 0;
-  add(T_MSAA, "msaa_level", false,
-      {C(Tr(C_OFF), "1", "1"), C("2x", "2", "2"), C("4x", "4", "4")},
-      kMsaaDefault, Tr(H_MSAA));
-  // blur-nx (2026-11-18, the user: "make 4 core mode an option ... on by
-  // default and a warning that it is highly reccomended to be left on").
   add(T_FOURCORE, "four_core_mode", true, on_off(), 0, Tr(H_FOURCORE));
-  add(T_XBOXLAYOUT, "input_xbox_layout", false, on_off(), 0, Tr(H_XBOXLAYOUT));
+  add(T_XBOXLAYOUT, "input_xbox_layout", false, on_off(), 1, Tr(H_XBOXLAYOUT));
+  if (rex::cvar::GetFlagInfo("input_switch_gameplay_swap")) {
+    Setting gp;
+    gp.label = "Gameplay Face Buttons";
+    gp.key = "input_switch_gameplay_swap";
+    gp.restart = false;
+    gp.always_in_file = true;
+    gp.choices = {
+        C("Shooter (Y Reload/X Swap/B Jump/A Crouch)", "true", "true"),
+        C("Match Menu Layout", "false", "false")};
+    gp.default_choice = 0;
+    gp.help = "In-game combat face buttons on Switch: Shooter uses "
+              "Y=Reload/Use, X=Switch Weapon, "
+              "B=Jump, A=Crouch/Prone while menus keep Switch letters "
+              "(A=Confirm, B=Back).";
+    s.push_back(std::move(gp));
+  }
   add(T_SIDEWAYS, "input_joycon_sideways", false, on_off(), 0, Tr(H_SIDEWAYS));
   add(T_SIDEWAYS_STICK, "input_joycon_sideways_stick", false, on_off(), 0,
       Tr(H_SIDEWAYS_STICK));
-  // blur-nx (2026-11-18, the user: "add an option to the config please exposed
-  // to the user to change the button config combo to open the menu"):
-  // input_menu_combo; any other set in the file shows as it is written.
   add(T_MENUBUTTONS, "input_menu_combo", false,
       {Q("(+)+(-)", "PLUS+MINUS"), Q("A+B+X+Y+L+R", "A+B+X+Y+L+R"),
        Q("L+R+(-)", "L+R+MINUS"), Q("L+R+(+)", "L+R+PLUS"),
        Q("ZL+ZR+(-)", "ZL+ZR+MINUS"), Q(Tr(C_STICKS), "LSTICK+RSTICK")},
       0, TrS(H_MENUBUTTONS, file.c_str()));
-  // blur-nx (2026-11-18, the user's requests): the menu's colour and font, both
-  // at once.
   add(T_MENUCOLOR, "menu_color", false,
       {Q(Tr(C_GREEN), "Green"), Q(Tr(C_YELLOW), "Yellow"), Q(Tr(C_RED), "Red"),
        Q(Tr(C_BLUE), "Blue"), Q(Tr(C_PURPLE), "Purple"), Q(Tr(C_PINK), "Pink"),
        Q(Tr(C_ORANGE), "Orange"), Q(Tr(C_WHITE), "White"),
        Q(Tr(C_RAINBOW), "Rainbow")},
       0, Tr(H_MENUCOLOR));
-  for (Setting &x : s) // the render targets are made anew for these: once, when
-                       // the menu closes
-    if (x.key == "banjo_renut_render_height_handheld" ||
-        x.key == "banjo_renut_render_height_docked" ||
-        x.key == "banjo_renut_dynamic_resolution_handheld" ||
-        x.key == "banjo_renut_dynamic_resolution_docked" ||
-        x.key == "msaa_level")
-      x.apply_on_close = true;
   add(T_MENUFONT, "menu_font", false,
       {Q(Tr(C_SYSTEM), "System"), Q(Tr(C_PIXEL), "Pixel"),
        Q("Roboto", "Roboto"), Q("Karla", "Karla"), Q("Cousine", "Cousine")},
       0, Tr(H_MENUFONT));
-  // Port 180 (the user, 2026-11-18): menu_background_opacity, under the colour
-  // and the font; Right: more solid.
   {
     std::vector<Choice> opacity;
     for (int p = 0; p <= 100; p += 10)
@@ -534,6 +497,30 @@ std::vector<Setting> MakeSettings(const std::string &file) {
           C(std::to_string(p) + " %", std::to_string(p), std::to_string(p)));
     add(T_MENUOPACITY, "menu_background_opacity", false, std::move(opacity), 8,
         Tr(H_MENUOPACITY)); // 80 %
+  }
+  if (rex::cvar::GetFlagInfo("banjo_show_fps")) {
+    Setting fps;
+    fps.label = "Show FPS Counter";
+    fps.key = "banjo_show_fps";
+    fps.restart = false;
+    fps.always_in_file = false;
+    fps.choices = on_off();
+    fps.default_choice = 0;
+    fps.help = "Show live on-screen FPS counter overlay (top-left).";
+    s.push_back(std::move(fps));
+  }
+  if (rex::cvar::GetFlagInfo("banjo_show_profiler")) {
+    Setting prof;
+    prof.label = "Show Profiler Overlay";
+    prof.key = "banjo_show_profiler";
+    prof.restart = false;
+    prof.always_in_file = false;
+    prof.choices = {C(Tr(C_OFF), "false", "false"),
+                    C(Tr(C_ON), "true", "true")};
+    prof.default_choice = 0;
+    prof.help =
+        "Show detailed live CPU/GPU frame time graph and thread usage overlay.";
+    s.push_back(std::move(prof));
   }
   if (g_game_rows) // banjo-nx (2026-11-19): the game's own rows (game_menu.h)
     g_game_rows(s, g_lang, file);
@@ -549,6 +536,170 @@ std::vector<Setting> MakeSettings(const std::string &file) {
     s.push_back(std::move(diag));
   }
   return s;
+}
+
+std::vector<Setting> MakeGraphics(const std::string & /*file*/) {
+  std::vector<Setting> g;
+  auto add = [&](std::string label, std::string key, bool restart,
+                 std::vector<Choice> choices, int def, std::string help,
+                 bool always_in_file = false, bool apply_on_close = false) {
+    if (!rex::cvar::GetFlagInfo(key))
+      return;
+    Setting x;
+    x.label = std::move(label);
+    x.key = std::move(key);
+    x.restart = restart;
+    x.choices = std::move(choices);
+    x.default_choice = def;
+    x.help = std::move(help);
+    x.always_in_file = always_in_file;
+    x.apply_on_close = apply_on_close;
+    g.push_back(std::move(x));
+  };
+  auto off_on = [] {
+    return std::vector<Choice>{
+        C(std::string(Tr(C_OFF)) + " (Stock)", "false", "false"),
+        C(Tr(C_ON), "true", "true")};
+  };
+  const auto lines = [](const char *key) {
+    return std::atoi(rex::cvar::GetFlagByName(key).c_str());
+  };
+
+  add(Tr(T_FRAMERATE), "frame_cap", false,
+      {Q(std::string(Tr(C_OFF)) + " (Stock)", "Off"), Q("60 fps", "60"),
+       Q("40 fps", "40"), Q("30 fps", "30")},
+      0, "Frame rate cap: Off (uncapped, Stock default), 60, 40, or 30 fps.",
+      true, false);
+#if !REX_PLATFORM_SWITCH
+  add("PC Render Resolution", "renut_resolution", false,
+      {Q("854x480 (480p)", "480p"), Q("1280x720 (720p Stock)", "720p"),
+       Q("1920x1080 (1080p)", "1080p"), Q("2560x1440 (1440p)", "1440p"),
+       Q("3840x2160 (4K)", "4K")},
+      1,
+      "Internal 3D render resolution on PC (HUD/UI remains sharp). Default: "
+      "720p Stock.",
+      false, true);
+#endif
+  add(Tr(T_HANDHELD), "banjo_renut_render_height_handheld", false,
+      {C("640x360", "360", "360"), C("768x432", "432", "432"),
+       C("864x486", "486", "486"), C("960x540", "540", "540"),
+       C("1024x576", "576", "576"), C("1088x612", "612", "612"),
+       C("1152x648", "648", "648"), C("1216x684", "684", "684"),
+       C("1280x720 (Stock)", "720", "720")},
+      8, Tr(H_HANDHELD), true, true);
+  add(Tr(T_DYN_HANDHELD), "banjo_renut_dynamic_resolution_handheld", false,
+      off_on(), 0,
+      TrDD(H_DYN_HANDHELD, lines("banjo_renut_dynamic_handheld_low"),
+           lines("banjo_renut_dynamic_handheld_high")),
+      true, true);
+  add("Handheld DRS Min Height", "banjo_renut_dynamic_handheld_low", false,
+      {C("360p", "360", "360"), C("432p", "432", "432"),
+       C("486p (Stock)", "486", "486"), C("540p", "540", "540"),
+       C("576p", "576", "576"), C("612p", "612", "612")},
+      2,
+      "Minimum 3D render height when Handheld Dynamic Resolution scales down.",
+      false, true);
+  add("Handheld DRS Max Height", "banjo_renut_dynamic_handheld_high", false,
+      {C("540p", "540", "540"), C("576p", "576", "576"),
+       C("612p", "612", "612"), C("648p", "648", "648"),
+       C("720p (Stock)", "720", "720")},
+      4, "Maximum 3D render height when Handheld Dynamic Resolution scales up.",
+      false, true);
+  add(Tr(T_DOCKED), "banjo_renut_render_height_docked", false,
+      {C("960x540", "540", "540"), C("1024x576", "576", "576"),
+       C("1152x648", "648", "648"), C("1280x720 (Stock)", "720", "720"),
+       C("1408x792", "792", "792"), C("1536x864", "864", "864"),
+       C("1600x900", "900", "900"), C("1728x972", "972", "972"),
+       C("1920x1080", "1080", "1080")},
+      3, Tr(H_DOCKED), true, true);
+  add("Docked Display Output", "banjo_renut_display_height_docked", true,
+      {C("720p", "720", "720"), C("1080p (Stock)", "1080", "1080")}, 1,
+      "Docked TV swapchain & UI output resolution (720p or 1080p). Restart "
+      "required.",
+      false, false);
+  add(Tr(T_DYN_DOCKED), "banjo_renut_dynamic_resolution_docked", false,
+      off_on(), 0,
+      TrDD(H_DYN_DOCKED, lines("banjo_renut_dynamic_docked_low"),
+           lines("banjo_renut_dynamic_docked_high")),
+      true, true);
+  add("Docked DRS Min Height", "banjo_renut_dynamic_docked_low", false,
+      {C("540p", "540", "540"), C("612p", "612", "612"),
+       C("648p", "648", "648"), C("720p (Stock)", "720", "720"),
+       C("792p", "792", "792"), C("864p", "864", "864")},
+      3, "Minimum 3D render height when Docked Dynamic Resolution scales down.",
+      false, true);
+  add("Docked DRS Max Height", "banjo_renut_dynamic_docked_high", false,
+      {C("720p", "720", "720"), C("864p", "864", "864"),
+       C("900p", "900", "900"), C("972p", "972", "972"),
+       C("1080p (Stock)", "1080", "1080")},
+      4, "Maximum 3D render height when Docked Dynamic Resolution scales up.",
+      false, true);
+  add("Dynamic Res GPU Target", "banjo_renut_dynamic_gpu_ms", false,
+      {C("14 ms (60fps)", "14.0", "14.0"), C("16 ms", "16.0", "16.0"),
+       C("20 ms", "20.0", "20.0"), C("23 ms (Stock)", "23.0", "23.0"),
+       C("26 ms", "26.0", "26.0"), C("30 ms (30fps)", "30.0", "30.0")},
+      3,
+      "GPU frame time budget above which Dynamic Resolution lowers internal "
+      "resolution.",
+      false, false);
+  add("Dynamic Res CPU-Aware", "sasrt_dynamic_cpu_aware", false, off_on(), 0,
+      "Allow Dynamic Resolution to reduce resolution targets even when GPU is "
+      "below target if CPU lags.",
+      false, false);
+  add(Tr(T_SMAA), "banjo_renut_smaa", false, off_on(), 0, Tr(H_SMAA), true,
+      false);
+  add(Tr(T_MSAA), "msaa_level", false,
+      {C(std::string(Tr(C_OFF)) + " (1x, Stock)", "1", "1"), C("2x", "2", "2"),
+       C("4x", "4", "4")},
+      0, Tr(H_MSAA), true, true);
+  add("Anisotropic Filter Cap", "banjo_renut_anisotropy_cap", false,
+      {C("Stock (Game)", "0", "0"), C("1x (Off)", "1", "1"),
+       C("2x Max", "2", "2"), C("4x Max", "4", "4"), C("8x Max", "8", "8"),
+       C("16x Max", "16", "16")},
+      0,
+      "Cap maximum texture anisotropic filtering ratio (lower saves Switch GPU "
+      "bandwidth).",
+      false, false);
+  add("Anisotropic Filter Floor", "renut_anisotropic_filtering", false,
+      {Q("Stock (Game)", "Game"), Q("2x Min", "2x"), Q("4x Min", "4x"),
+       Q("8x Min", "8x"), Q("16x Min", "16x")},
+      0,
+      "Force at least this minimum anisotropic filtering ratio on 3D textures.",
+      false, false);
+  add("Post-Process Precision", "renut_post_process_precision", false,
+      {Q("Stock (Game)", "Game"), Q("High (16-bit)", "High")}, 0,
+      "Precision of bloom/DoF/post-process render targets: Game (8-bit Stock) "
+      "or High (16-bit).",
+      false, true);
+
+  // MW3 engine graphics dvars (ALL default to "Stock")
+  for (const mw3::gfx::DvarSpec &spec : mw3::gfx::AllDvarSpecs()) {
+    if (!rex::cvar::GetFlagInfo(spec.cvar_key))
+      continue;
+    Setting x;
+    x.label = spec.menu_label;
+    x.key = spec.cvar_key;
+    x.restart = false;
+    x.always_in_file = false;
+    x.apply_on_close = false;
+    x.default_choice = 0;
+    x.help = spec.help;
+    for (const mw3::gfx::DvarOption &opt : spec.options)
+      x.choices.push_back(Q(opt.label, opt.value));
+    g.push_back(std::move(x));
+  }
+
+  {
+    Setting reset_gfx;
+    reset_gfx.label = "Reset All Graphics to Stock";
+    reset_gfx.key = kResetGraphicsKey;
+    reset_gfx.choices = {C("Press to restore Stock defaults", "", "")};
+    reset_gfx.help = "Restore every Renut renderer & MW3 engine graphics "
+                     "option back to developer Stock defaults.";
+    reset_gfx.always_in_file = false;
+    g.push_back(std::move(reset_gfx));
+  }
+  return g;
 }
 
 struct XboxButton {
@@ -610,9 +761,19 @@ std::vector<Setting> MakeControls(int player) {
 }
 
 int FindChoice(const Setting &s, const std::string &raw) {
-  for (size_t i = 0; i < s.choices.size(); ++i)
+  for (size_t i = 0; i < s.choices.size(); ++i) {
     if (rex::string::compare_case(s.choices[i].raw.c_str(), raw.c_str()) == 0)
       return int(i);
+    if (s.key == "banjo_renut_dynamic_gpu_ms" && !raw.empty()) {
+      char *ea = nullptr;
+      char *eb = nullptr;
+      const double a = std::strtod(s.choices[i].raw.c_str(), &ea);
+      const double b = std::strtod(raw.c_str(), &eb);
+      if (ea != s.choices[i].raw.c_str() && eb != raw.c_str() &&
+          std::fabs(a - b) < 0.05)
+        return int(i);
+    }
+  }
   return -1;
 }
 
@@ -649,8 +810,10 @@ std::string TabName(int i) {
   if (i == 0)
     return Tr(T_TAB_SETTINGS);
   if (i == 1)
+    return Tr(T_TAB_GRAPHICS);
+  if (i == 2)
     return Tr(T_TAB_ACHIEVEMENTS);
-  return TrD(T_TAB_CONTROLS, i - 1);
+  return TrD(T_TAB_CONTROLS, i - 2);
 }
 
 } // namespace
@@ -841,6 +1004,9 @@ void GameMenuDialog::BeginClose() {
   for (Setting &s : settings_)
     if (s.apply_on_close && s.dirty)
       Apply(s);
+  for (Setting &s : graphics_)
+    if (s.apply_on_close && s.dirty)
+      Apply(s);
   Save();
   state_ = State::kClosing;
   REXLOG_INFO("game menu: closed");
@@ -869,6 +1035,7 @@ void GameMenuDialog::Relabel() {
     }
   };
   copy(settings_, MakeSettings(config_path_.filename().string()));
+  copy(graphics_, MakeGraphics(config_path_.filename().string()));
   for (int p = 0; p < 4; ++p)
     copy(controls_[p], MakeControls(p));
 }
@@ -876,11 +1043,13 @@ void GameMenuDialog::Relabel() {
 void GameMenuDialog::LoadValues() {
   if (!loaded_) {
     settings_ = MakeSettings(config_path_.filename().string());
+    graphics_ = MakeGraphics(config_path_.filename().string());
     for (int p = 0; p < 4; ++p)
       controls_[p] = MakeControls(p);
   }
   auto load = [&](Setting &s) {
-    if (s.key == kResetKey || s.key == kFrameDiagKey)
+    if (s.key == kResetKey || s.key == kResetGraphicsKey ||
+        s.key == kFrameDiagKey)
       return;
     if (s.key == kUsernameKey) {
       if (loaded_ && s.dirty)
@@ -902,6 +1071,8 @@ void GameMenuDialog::LoadValues() {
   };
   for (Setting &s : settings_)
     load(s);
+  for (Setting &s : graphics_)
+    load(s);
   for (auto &player : controls_)
     for (Setting &s : player)
       load(s);
@@ -915,6 +1086,18 @@ void GameMenuDialog::Change(Setting &s, int step) {
   }
   if (s.key == kUsernameKey) {
     OpenUsernameOsk(s.custom);
+    return;
+  }
+  if (s.key == kResetGraphicsKey) {
+    for (Setting &g : graphics_) {
+      if (g.key != kResetGraphicsKey && g.value != g.default_choice) {
+        g.value = g.default_choice;
+        g.dirty = true;
+        if (!g.apply_on_close)
+          Apply(g);
+      }
+    }
+    mw3::gfx::NotifyChanged();
     return;
   }
   if (s.key == kResetKey) {
@@ -975,6 +1158,8 @@ void GameMenuDialog::Apply(Setting &s) {
   }
   if (!rex::cvar::SetFlagByName(s.key, c.raw))
     REXLOG_WARN("game menu: {} = {} not taken", s.key, c.raw);
+  if (s.key.rfind("mw3_gfx_", 0) == 0)
+    mw3::gfx::NotifyChanged();
 #if REX_PLATFORM_SWITCH
   if (s.key.rfind("input_p", 0) == 0)
     rex::input::nx::RebuildButtonMaps();
@@ -995,7 +1180,8 @@ void GameMenuDialog::Save() {
       edits.push_back(std::move(e));
       return;
     }
-    if (!s.dirty || s.key == kResetKey || s.key == kFrameDiagKey || s.value < 0)
+    if (!s.dirty || s.key == kResetKey || s.key == kResetGraphicsKey ||
+        s.key == kFrameDiagKey || s.value < 0)
       return;
     s.dirty = false;
     FileEdit e;
@@ -1007,6 +1193,8 @@ void GameMenuDialog::Save() {
     edits.push_back(std::move(e));
   };
   for (Setting &s : settings_)
+    collect(s);
+  for (Setting &s : graphics_)
     collect(s);
   for (auto &player : controls_)
     for (Setting &s : player)
@@ -1043,6 +1231,8 @@ bool GameMenuDialog::AnyButtonDown() const {
 int GameMenuDialog::RowCount() const {
   if (tab_ == kSettings)
     return int(settings_.size());
+  if (tab_ == kGraphics)
+    return int(graphics_.size());
   if (tab_ == kAchievements) {
     rex::system::AchievementManager *manager = Achievements();
     return manager ? int(manager->ListAchievements().size()) : 0;
@@ -1101,20 +1291,21 @@ void GameMenuDialog::OnDraw(ImGuiIO &io) {
       }
       row = std::clamp(row, 0, rows - 1);
       if (tab_ != kAchievements) {
-        Setting &s = tab_ == kSettings ? settings_[size_t(row)]
-                                       : controls_[tab_ - kP1][size_t(row)];
+        Setting &s = tab_ == kSettings   ? settings_[size_t(row)]
+                     : tab_ == kGraphics ? graphics_[size_t(row)]
+                                         : controls_[tab_ - kP1][size_t(row)];
         // Confirm by the layout, as ImGui's own (ApplyEntry): the bottom button
         // with the Xbox layout, else A.
         const ImGuiKey confirm = io.ConfigNavSwapGamepadButtons
                                      ? ImGuiKey_GamepadFaceRight
                                      : ImGuiKey_GamepadFaceDown;
         const ImGuiKey alt_action =
-            (s.key == kFrameDiagKey)
+            (s.key == kFrameDiagKey || s.key == kResetGraphicsKey)
                 ? (io.ConfigNavSwapGamepadButtons ? ImGuiKey_GamepadFaceDown
                                                   : ImGuiKey_GamepadFaceRight)
                 : ImGuiKey_None;
-        if (s.key == kUsernameKey) {
-          if (Pressed(confirm, ImGuiKey_Enter, ImGuiKey_None, false))
+        if (s.key == kUsernameKey || s.key == kResetGraphicsKey) {
+          if (Pressed(confirm, ImGuiKey_Enter, alt_action, false))
             Change(s, +1);
         } else {
           if (Pressed(ImGuiKey_GamepadDpadLeft, ImGuiKey_GamepadLStickLeft,
@@ -1188,6 +1379,8 @@ void GameMenuDialog::OnDraw(ImGuiIO &io) {
       ImGui::SetWindowFontScale(scale);
     if (tab_ == kSettings)
       DrawSettingsRows(settings_, false, 0);
+    else if (tab_ == kGraphics)
+      DrawSettingsRows(graphics_, false, 0);
     else if (tab_ == kAchievements)
       DrawAchievements();
     else
@@ -1318,8 +1511,8 @@ void GameMenuDialog::DrawSettingsRows(std::vector<Setting> &rows, bool controls,
     const ImVec2 p = ImGui::GetCursorScreenPos();
     ImGui::PushID(int(i));
     ImGui::InvisibleButton("##row", ImVec2(width, row_height_));
-    const bool action =
-        s.key == kResetKey || s.key == kFrameDiagKey || s.key == kUsernameKey;
+    const bool action = s.key == kResetKey || s.key == kResetGraphicsKey ||
+                        s.key == kFrameDiagKey || s.key == kUsernameKey;
     if (ImGui::IsItemClicked() && state_ == State::kOpen && !osk_open_) {
       const float mx = ImGui::GetIO().MousePos.x - p.x;
       if (!action && mx >= value_x && mx < value_x + arrow_w)
@@ -1360,7 +1553,7 @@ void GameMenuDialog::DrawSettingsRows(std::vector<Setting> &rows, bool controls,
     }
     // The value, between its arrows.
     std::string value;
-    if (s.key == kResetKey) {
+    if (s.key == kResetKey || s.key == kResetGraphicsKey) {
       value = s.choices[0].label;
     } else if (s.key == kFrameDiagKey) {
       const std::string st = renut::gpu::gpu_profile::FrameDiagStatus();
@@ -1388,8 +1581,8 @@ void GameMenuDialog::DrawSettingsRows(std::vector<Setting> &rows, bool controls,
                     : pending ? kPending
                               : (sel ? kAccent : kText)),
                 value.c_str());
-    if (sel && s.key != kResetKey && s.key != kFrameDiagKey &&
-        s.key != kUsernameKey) {
+    if (sel && s.key != kResetKey && s.key != kResetGraphicsKey &&
+        s.key != kFrameDiagKey && s.key != kUsernameKey) {
       const float cy = p.y + row_height_ * 0.5f, h = font * 0.32f;
       const float lx = p.x + value_x + arrow_w * 0.35f,
                   rx = p.x + value_x + value_w - arrow_w * 0.35f;
@@ -1541,6 +1734,7 @@ namespace {
 static const std::string *
 HelpOf(int tab, const int *rows,
        const std::vector<GameMenuDialog::Setting> &settings,
+       const std::vector<GameMenuDialog::Setting> &graphics,
        const std::vector<GameMenuDialog::Setting> *controls, bool *warning) {
   if (warning)
     *warning = false;
@@ -1549,16 +1743,18 @@ HelpOf(int tab, const int *rows,
       *warning = settings[size_t(rows[0])].key == "four_core_mode";
     return &settings[size_t(rows[0])].help;
   }
-  if (tab >= 2 && tab < 6 && rows[tab] < int(controls[tab - 2].size()))
-    return &controls[tab - 2][size_t(rows[tab])].help;
+  if (tab == 1 && rows[1] < int(graphics.size()))
+    return &graphics[size_t(rows[1])].help;
+  if (tab >= 3 && tab < 7 && rows[tab] < int(controls[tab - 3].size()))
+    return &controls[tab - 3][size_t(rows[tab])].help;
   return nullptr;
 }
 
-// The footer: the chosen row's help, then the * note (the Settings tab) and the
-// buttons, on one line when they fit side by side, else on two. Its height is
-// the same on every tab (the window's too): the tallest help of any row, and
-// the note's line whether shown or not. Little padding (the user: "get rid of
-// some white space at the bottom").
+// The footer: the chosen row's help, then the * note (the Settings/Graphics
+// tab) and the buttons, on one line when they fit side by side, else on two.
+// Its height is the same on every tab (the window's too): the tallest help of
+// any row, and the note's line whether shown or not. Little padding (the user:
+// "get rid of some white space at the bottom").
 float GameMenuDialog::FooterHeight(float width) const {
   const float font = ImGui::GetFontSize();
   const float line = g_text_size * 1.3f;
@@ -1571,6 +1767,7 @@ float GameMenuDialog::FooterHeight(float width) const {
                                  g_text_size * 0.3f);
   };
   taller(settings_);
+  taller(graphics_);
   taller(controls_[0]);
   const bool one_line =
       TextSize(kNote).x + TextSize(kKeysList).x + font * 1.5f <= width;
@@ -1591,7 +1788,8 @@ void GameMenuDialog::DrawFooter(float height) {
               ImVec2(p.x + width + 4.0f, p.y + font * 0.2f), U32(kAccentDim),
               2.0f);
   bool warning = false;
-  const std::string *help = HelpOf(tab_, row_, settings_, controls_, &warning);
+  const std::string *help =
+      HelpOf(tab_, row_, settings_, graphics_, controls_, &warning);
   if (help && !help->empty())
     dl->AddText(g_text_font, g_text_size,
                 ImVec2(p.x + font * 0.3f, p.y + font * 0.45f),
@@ -1599,7 +1797,7 @@ void GameMenuDialog::DrawFooter(float height) {
                 width - font * 0.6f);
   // The * note and the buttons, at the bottom.
   const char *keys = tab_ == kAchievements ? kKeysScroll : kKeysList;
-  const bool note = tab_ == kSettings;
+  const bool note = tab_ == kSettings || tab_ == kGraphics;
   const bool one_line =
       TextSize(kNote).x + TextSize(kKeysList).x + font * 1.5f <= width;
   const float keys_y = p.y + height - line + (line - g_text_size) * 0.5f;

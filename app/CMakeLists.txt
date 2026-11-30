@@ -206,6 +206,7 @@ set(RENUT_SOURCES
     src/build_stamp.cpp  # port 193 (TFU-nx's): the build stamp, the first line of every log (cmake/build_stamp.cmake)
     src/mw3_keys.cpp
     src/mw3_hooks.cpp
+    src/mw3_graphics_dvars.cpp
     ${_mw3_mode_source}
     src/mw3_startup_overlay.cpp
     src/game_menu.cpp  # blur-nx (2026-11-18): the game menu (A+B+X+Y+L+R on the Switch, F8 on the PC)

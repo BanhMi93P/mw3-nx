@@ -530,6 +530,7 @@ void WriteCompare(uint64_t frame) {
 bool SmaaAfterPs(uint64_t ps_hash) {
   return banjo::renut_gpu::SmaaOn() && !g_smaa.failed && CompositePs(ps_hash);
 }
+bool SmaaReady() { return banjo::renut_gpu::SmaaOn() && !g_smaa.failed; }
 
 bool CompositePs(uint64_t ps_hash) {
   static const std::vector<uint64_t> list = [] {

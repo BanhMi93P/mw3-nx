@@ -53,9 +53,12 @@ void Enable(); // blur-nx (2026-11-17, #220; renut-ultimate port 151):
 #include <functional>
 #include <string>
 #if REX_PLATFORM_SWITCH
+#include <rex/input/switch/switch_input_driver.h>
 extern "C" void RexSwitchPerfReapplyNamedPriorities(void);
 extern "C" unsigned RexSwitchNamedPrioritiesApplied(void);
 #endif
+void Mw3SetGuestBase(uint8_t *base);
+bool Mw3IsInGameplay(uint32_t player_index);
 
 REXCVAR_DECLARE(bool,
                 banjo_show_fps); // banjo-nx (2026-10-21): profiler/profiler.cpp
@@ -353,6 +356,10 @@ public:
         "[build] {}",
         RexAppBuildStamp()); // port 193 (TFU-nx's): ties this log to its build
     REXLOG_INFO("[profile] active: {}", REXCVAR_GET(profile));
+    Mw3SetGuestBase(runtime() ? runtime()->virtual_membase() : nullptr);
+#if REX_PLATFORM_SWITCH
+    rex::input::nx::SetGameplayModeProbe(&Mw3IsInGameplay);
+#endif
     if (auto *rt = runtime(); rt && rt->kernel_state() &&
                               rt->kernel_state()->user_profile()) {
       rt->kernel_state()->user_profile()->set_name(REXCVAR_GET(mw3_username));
@@ -417,6 +424,10 @@ public:
   }
 
   void OnShutdown() override {
+#if REX_PLATFORM_SWITCH
+    rex::input::nx::SetGameplayModeProbe(nullptr);
+#endif
+    Mw3SetGuestBase(nullptr);
     // Port 269 (2026-11-24, the Peggle 2 session's finding): the app's own
     // dialogs go first, while the SDK's ImGuiDrawer still exists.
     // ReXApp::OnDestroy frees the drawer right after OnShutdown, and these

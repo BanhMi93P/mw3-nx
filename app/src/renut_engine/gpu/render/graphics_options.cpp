@@ -46,29 +46,24 @@ REXCVAR_DEFINE_BOOL(banjo_renut_dynamic_resolution_docked, true, "Nuts&Bolts/Gra
                     "banjo_renut_dynamic_resolution_handheld does in handheld mode");
 REXCVAR_DEFINE_INT32(banjo_renut_dynamic_handheld_low, 540, "Nuts&Bolts/Graphics",
                      "banjo_renut_dynamic_resolution_handheld: the handheld range's low height (a multiple of 9)")
-    .range(360, 1080)
-    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+    .range(360, 1080);
 REXCVAR_DEFINE_INT32(banjo_renut_dynamic_handheld_high, 720, "Nuts&Bolts/Graphics",
                      "banjo_renut_dynamic_resolution_handheld: the handheld range's high height")
-    .range(360, 1080)
-    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+    .range(360, 1080);
 REXCVAR_DEFINE_INT32(banjo_renut_dynamic_docked_low, 972, "Nuts&Bolts/Graphics",
                      "banjo_renut_dynamic_resolution_docked: the docked range's low height (972 = 1728x972 by default, "
                      "the user's choice of 2026-11-22; 720 before)")
-    .range(360, 1080)
-    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+    .range(360, 1080);
 REXCVAR_DEFINE_INT32(banjo_renut_dynamic_docked_high, 1080, "Nuts&Bolts/Graphics",
                      "banjo_renut_dynamic_resolution_docked: the docked range's high height (a multiple of 9; 1080 is the "
                      "docked display's own size, 900 before night_gpu5)")
-    .range(360, 1080)
-    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+    .range(360, 1080);
 REXCVAR_DEFINE_INT32(banjo_renut_dynamic_steps, 4, "Nuts&Bolts/Graphics",
                      "banjo_renut_dynamic_resolution (night_gpu5, the user's request): heights between each range's low "
                      "and high, evenly spaced (multiples of 36: 576 612 648 684 handheld 540-720; 1008 1044 docked "
                      "972-1080); the "
                      "GPU's time picks the highest that fits. 0: only the two ends")
-    .range(0, 8)
-    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+    .range(0, 8);
 // sasrt-nx (2026-11-09, the user: "more steps, especially in docked"): each mode's grid of heights (a multiple of 9:
 // whole host pixels across the 1280-wide screen). 36 (banjo's) is whole pixels at 320x180 too; 18 at 640x360, and a
 // quarter-size target's edge then rounds to the nearest pixel (RenderScale::Coord), half a pixel off at most.
@@ -77,34 +72,28 @@ REXCVAR_DEFINE_INT32(banjo_renut_dynamic_steps, 4, "Nuts&Bolts/Graphics",
 REXCVAR_DEFINE_INT32(sasrt_dynamic_lines_handheld, 36, "Nuts&Bolts/Graphics",
                      "banjo_renut_dynamic_resolution: the handheld steps are multiples of this many lines (9 to 72, a "
                      "multiple of 9; 36 banjo's; from sasrt-nx)")
-    .range(9, 72)
-    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+    .range(9, 72);
 REXCVAR_DEFINE_INT32(sasrt_dynamic_lines_docked, 36, "Nuts&Bolts/Graphics",
                      "banjo_renut_dynamic_resolution: the docked steps are multiples of this many lines (9 to 72, a "
                      "multiple of 9; 36 banjo's; from sasrt-nx)")
-    .range(9, 72)
-    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+    .range(9, 72);
 REXCVAR_DEFINE_DOUBLE(banjo_renut_dynamic_up_s, 1.0, "Nuts&Bolts/Graphics",
                       "banjo_renut_dynamic_resolution: seconds in a row the high height must be predicted to fit (and "
-                      "since the last change) before it is taken again (0.1 to 600; 1 = quick, the user's choice)")
-    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+                      "since the last change) before it is taken again (0.1 to 600; 1 = quick, the user's choice)");
 // banjo-nx (2026-10-28): 34.5 (the user's choice; a decimal key since then), 40 before.
 REXCVAR_DEFINE_DOUBLE(banjo_renut_dynamic_gpu_ms, 34.5, "Nuts&Bolts/Graphics",
                       "banjo_renut_dynamic_resolution: the GPU's time a frame (ms, a moving average) above which the low "
-                      "height is taken (10 to 200)")
-    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+                      "height is taken (10 to 200)");
 REXCVAR_DEFINE_INT32(banjo_renut_dynamic_test_s, 0, "Nuts&Bolts/Graphics",
                      "banjo_renut_dynamic_resolution test: alternate the two heights every N seconds whatever the load "
                      "(0: by the GPU's time)")
-    .range(0, 600)
-    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+    .range(0, 600);
 REXCVAR_DEFINE_INT32(banjo_renut_anisotropy_cap, 0, "Nuts&Bolts/Graphics",
                      "NOT pixel-identical (2026-10-28, GPU block, the user's call): the most anisotropic filtering any "
                      "texture gets: 0 the game's own (as on the Xbox 360), 1 none, 2/4/8 at most that ratio. The "
                      "heaviest shaders read 14-21 textures a pixel; a high ratio multiplies each read. Compare runs "
                      "with and without it (the renderer's GPU ms)")
-    .range(0, 16)
-    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+    .range(0, 16);
 REXCVAR_DEFINE_STRING(renut_anisotropic_filtering, "Game", "Nuts&Bolts/Graphics",
                       "Anisotropic texture filtering: the game's own, or at least 2x, 4x, 8x or "
                       "16x.")
@@ -129,6 +118,8 @@ constexpr u32 kAmbientOcclusionEdramBase = 1864;
 constexpr u32 kGuestScreenHeight = 720;
 
 bool IsShadowMap(const d3d::SurfaceDesc &desc, u32 width, u32 height) {
+  if ((width == 1024 || width == 512) && height == 2048)
+    return true;
   if (width != height)
     return false;
   if ((u32(desc.Format) & 0x3F) == kFormatD24S8)
@@ -249,39 +240,38 @@ bool DynamicModeOn(bool docked) {
 }
 bool DynamicResolutionOn() { return DynamicModeOn(false) || DynamicModeOn(true); }
 int32_t DynamicHeight(bool docked, bool high) {
-  static const int32_t v[4] = {int32_t(REXCVAR_GET(banjo_renut_dynamic_handheld_low)),
-                               int32_t(REXCVAR_GET(banjo_renut_dynamic_handheld_high)),
-                               int32_t(REXCVAR_GET(banjo_renut_dynamic_docked_low)),
-                               int32_t(REXCVAR_GET(banjo_renut_dynamic_docked_high))};
+  const int32_t v[4] = {int32_t(REXCVAR_GET(banjo_renut_dynamic_handheld_low)),
+                        int32_t(REXCVAR_GET(banjo_renut_dynamic_handheld_high)),
+                        int32_t(REXCVAR_GET(banjo_renut_dynamic_docked_low)),
+                        int32_t(REXCVAR_GET(banjo_renut_dynamic_docked_high))};
   return v[(docked ? 2 : 0) + (high ? 1 : 0)];
 }
 double DynamicUpSeconds() {
-  static const double set = double(REXCVAR_GET(banjo_renut_dynamic_up_s));
-  static const double v = set < 0.1 ? 0.1 : set > 600.0 ? 600.0 : set;
+  const double set = double(REXCVAR_GET(banjo_renut_dynamic_up_s));
+  const double v = set < 0.1 ? 0.1 : set > 600.0 ? 600.0 : set;
   return v;
 }
 double DynamicGpuMs() {
-  static const double set = double(REXCVAR_GET(banjo_renut_dynamic_gpu_ms));
-  static const double v = set < 10.0 ? 10.0 : set > 200.0 ? 200.0 : set;
+  const double set = double(REXCVAR_GET(banjo_renut_dynamic_gpu_ms));
+  const double v = set < 10.0 ? 10.0 : set > 200.0 ? 200.0 : set;
   return v;
 }
 int32_t DynamicTestSeconds() {
-  static const int32_t v = int32_t(REXCVAR_GET(banjo_renut_dynamic_test_s));
-  return v;
+  return int32_t(REXCVAR_GET(banjo_renut_dynamic_test_s));
 }
 int32_t DynamicSteps() {
-  static const int32_t v = int32_t(REXCVAR_GET(banjo_renut_dynamic_steps));
+  const int32_t v = int32_t(REXCVAR_GET(banjo_renut_dynamic_steps));
   return v < 0 ? 0 : v > 8 ? 8 : v;
 }
 int32_t DynamicStepLines(bool docked) {  // sasrt-nx (2026-11-09): sasrt_dynamic_lines_handheld / _docked
-  static const int32_t h = int32_t(REXCVAR_GET(sasrt_dynamic_lines_handheld));
-  static const int32_t d = int32_t(REXCVAR_GET(sasrt_dynamic_lines_docked));
+  const int32_t h = int32_t(REXCVAR_GET(sasrt_dynamic_lines_handheld));
+  const int32_t d = int32_t(REXCVAR_GET(sasrt_dynamic_lines_docked));
   const int32_t v = (docked ? d : h) / 9 * 9;
   return v < 9 ? 9 : v > 72 ? 72 : v;
 }
 
 uint32_t AnisotropyCap() {
-  static const int value = int(REXCVAR_GET(banjo_renut_anisotropy_cap));
+  const int value = int(REXCVAR_GET(banjo_renut_anisotropy_cap));
   return value > 0 ? uint32_t(value) : 0u;
 }
 

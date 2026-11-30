@@ -51,9 +51,9 @@ banjo_xma_frame_cache_hash_only = true
 masseffect_io_ranges_min_kb = 32
 masseffect_io_ranges_mb = 48
 
-# CPU core pinning & synchronization tuning (keep core 0 clear for Main XThread, core 1 clear for render thread, core 3 reserved for audio/CommandStage/XMA)
-switch_thread_cores = "Main XThread=0x1,Server=0x4,Backend=0x5,Worker0=0x5,Worker1=0x5,Worker2=0x4,Database=0x5,Stream=0x5,Cinematic=0x5,XMA Decoder=0x8,Audio Worker=0x8"
-switch_thread_priorities = "Main XThread=0x39,Server=0x39,Backend=0x3A,Worker0=0x3A,Worker1=0x3A,Worker2=0x3B,Database=0x3B,Stream=0x3B"
+# CPU core pinning & synchronization tuning (keep core 0 clear for Main XThread, core 1 clear for render thread, core 2 handles Server + IO/Streaming, core 3 reserved for audio/CommandStage/XMA)
+switch_thread_cores = "Main XThread=0x1,Server=0x4,Backend=0x5,Worker0=0x5,Worker1=0x5,Worker2=0x4,Database=0x4,Stream=0x4,Cinematic=0x4,XMA Decoder=0x8,Audio Worker=0x8"
+switch_thread_priorities = "Main XThread=0x39,Server=0x39,Backend=0x3A,Worker0=0x3A,Worker1=0x3A,Worker2=0x3B,Database=0x3B,Stream=0x3B,Cinematic=0x3B"
 switch_yield_backoff_exempt = ""
 kernel_critsec_spin = 128
 global_lock_spin = 32
@@ -102,6 +102,22 @@ sasrt_gpu_tiled_cache = false
 sasrt_gpu_lazy_depth_resolve = true
 banjo_deko3d_cached_commands = false
 banjo_renut_anisotropy_cap = 0
+banjo_renut_smaa = false
+banjo_renut_smaa_after_ps = "495E52250C22FD91"
+banjo_renut_render_height_handheld = 720
+banjo_renut_render_height_docked = 720
+banjo_renut_display_height_docked = 1080
+banjo_renut_dynamic_resolution = false
+banjo_renut_dynamic_resolution_handheld = false
+banjo_renut_dynamic_resolution_docked = false
+banjo_renut_dynamic_handheld_low = 486
+banjo_renut_dynamic_handheld_high = 720
+banjo_renut_dynamic_docked_low = 720
+banjo_renut_dynamic_docked_high = 1080
+banjo_renut_dynamic_gpu_ms = 23.0
+sasrt_dynamic_cpu_aware = false
+msaa_level = 1
+renut_post_process_precision = "Game"
 banjo_renut_replay_lookahead = false
 switch_perf_count_calls = false
 sasrt_gpu_skip_inert_draws = false
@@ -115,6 +131,7 @@ dlc_enabled = true
 renut_dlc_folder = "dlc"
 license_mask = 4294967295
 input_xbox_layout = false
+input_switch_gameplay_swap = true
 input_menu_combo = "PLUS+MINUS"
 mw3_username = "User"
 mw3_bot_warfare = true

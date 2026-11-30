@@ -9,6 +9,8 @@
 #include <vector>
 #include <string>
 
+REXCVAR_DECLARE(bool, banjo_show_fps);
+
 inline double cpuMS;
 inline double gpuMS;
 inline int flock;
@@ -45,7 +47,9 @@ class FpsOverlayDialog : public rex::ui::ImGuiDialog {
 public:
     explicit FpsOverlayDialog(rex::ui::ImGuiDrawer* drawer) : rex::ui::ImGuiDialog(drawer) {
         rex::ui::RegisterBind("bind_fps_overlay", "F1", "Toggle FPS overlay", [this] {
-            if (fpsManager) fpsManager->showFPS = !fpsManager->showFPS;
+            const bool next = !REXCVAR_GET(banjo_show_fps);
+            rex::cvar::SetFlagByName("banjo_show_fps", next ? "true" : "false");
+            if (fpsManager) fpsManager->showFPS = next;
             });
     }
 
@@ -56,7 +60,11 @@ public:
     FPSManager* fpsManager = nullptr;
 
     // blur-nx (2026-11-18, #27): only while the counter shows.
-    bool WantsFrame() const override { return fpsManager && fpsManager->showFPS; }
+    bool WantsFrame() const override {
+        const bool show = REXCVAR_GET(banjo_show_fps);
+        if (fpsManager) fpsManager->showFPS = show;
+        return fpsManager && show;
+    }
 
     void OnDraw(ImGuiIO& io) override {
 
@@ -64,7 +72,7 @@ public:
         if(flock > 120){ flock = 0;}
         else{ flock++; }
 
-        if (!fpsManager || !fpsManager->showFPS) return;
+        if (!WantsFrame()) return;
         if (!AppImGuiReady()) return;  // renut-ultimate (port 66)
 
         const ImGuiWindowFlags flags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoDecoration;

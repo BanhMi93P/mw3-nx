@@ -45,6 +45,7 @@
 #include "renut_engine/gpu/backend/memory_report.h"
 #include "renut_engine/gpu/backend/queued.h"
 #include "renut_engine/gpu/backend/render_thread.h"
+#include "mw3_graphics_dvars.h"
 #include "renut_engine/gpu/backend/video.h"
 #include "renut_engine/gpu/d3d/d3d.h"
 #include "renut_engine/gpu/d3d/d3d_native.h"
@@ -1576,7 +1577,10 @@ BANJO_RENUT_HOOK(sub_8209B2E0, BeginRingBig_hook);
 BANJO_RENUT_HOOK(sub_8209C770, RingBufferDeviceAllocate_hook);
 BANJO_RENUT_HOOK(sub_8209C588, AllocateInlineData_hook);
 BANJO_RENUT_HOOK(sub_820AD488, D3DDevice_SetRingBufferParameters_hook);
-BANJO_RENUT_HOOK(sub_820A16E8, D3DDevice_Swap_hook);
+BANJO_RENUT_HOOK_RAW(sub_820A16E8) {
+  ::rex::ppc::HostToGuestFunction<D3DDevice_Swap_hook>(ctx, base);
+  ::mw3::gfx::ApplyPending(ctx, base);
+}
 BANJO_RENUT_HOOK(sub_82090C28, D3DDevice_BeginCommandBuffer_hook);
 BANJO_RENUT_HOOK(sub_82091220, D3DDevice_EndCommandBuffer_hook);
 BANJO_RENUT_HOOK(sub_82091640, D3DDevice_RunCommandBuffer_hook);

@@ -11725,6 +11725,13 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
     RestoreTargetWords(f.targets, f.target_desc);
   }
   const Targets &targets = targets_changed ? gathered : f.targets;
+  if (targets.color_count >= 1 && targets.colors[0] && targets.colors[0]->width == 1024 &&
+      targets.colors[0]->height == 600)
+    NoteMw3Scene600pLocked();
+  if (!UiRedirectedLocked() && targets.color_count >= 1 && targets.colors[0] && targets.colors[0]->width == 1280 &&
+      targets.colors[0]->height == 720 && call.primitive == kTriangleList && call.count <= 6 &&
+      HasMw3Scene600pLocked())
+    return FastMiss(kFastSpecial);
   // sasrt-nx (2026-10-29): the EDRAM depth restore (GatherTargets does it for gathered targets) for kept ones too, when another
   // writer (a clear, a resolve, a draw of DrawStateLocked) moved the write sequence since.
   if (!targets_changed && targets.depth && g_surface_write_seq != f.sasrt_write_seq && banjo::renut_gpu::DepthRestoreOn()) {
@@ -13828,6 +13835,9 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
   // show 00708734, 00700040 and 00700060 only.
   if (targets.depth && targets.color_count && targets.depth->scale != targets.scale)
     DropSmallerDepth(device, targets, vs->hash, ps ? ps->hash : 0);
+  if (targets.color_count >= 1 && targets.colors[0] && targets.colors[0]->width == 1024 &&
+      targets.colors[0]->height == 600)
+    NoteMw3Scene600pLocked();
   // banjo-nx (2026-10-20, NOT exact, banjo_renut_fur_shells = N > 1, the user's call): the fur family's meshes are drawn
   // once a shell, shell by shell (each shell draws every part of the body: RenderDoc of Ryujinx shows the same four
   // parts repeating); of each part's draws in a frame (the same shaders and index range) every Nth is drawn, the first
@@ -14886,12 +14896,18 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
   // banjo-nx (2026-10-23, batch 6): the record's answer (DrawSummaryOf), not the list's scan at every draw.
   // sasrt-nx (2026-11-08, port 52): a composite with more targets too (Sonic Transformed's 2414CA963766CE4E writes two):
   // SMAA and the HUD scale on its first.
-  if (ps && targets.color_count >= 1 && !export_count && DrawSummaryOf(*ps).composite) {
+  const bool ps_composite = ps && targets.color_count >= 1 && !export_count && DrawSummaryOf(*ps).composite;
+  const bool mw3_composite = !ps_composite && ps && targets.color_count >= 1 && !export_count &&
+                             !UiRedirectedLocked() && targets.colors[0]->width == 1280 &&
+                             targets.colors[0]->height == 720 && call.primitive == kTriangleList &&
+                             call.count <= 6 && TakeMw3Scene600pLocked();
+  if (ps_composite || mw3_composite) {
     // sasrt-nx (2026-11-08, sasrt_gpu_handover_with_smaa): a texture still sharing the target's image gets its resolve
     // drawn before SMAA writes the image (the composite draw settled them already; this keeps SMAA safe on its own).
-    if (targets.colors[0]->handed && SmaaAfterPs(ps->hash))
+    const bool run_smaa = ps_composite ? SmaaAfterPs(ps->hash) : SmaaReady();
+    if (targets.colors[0]->handed && run_smaa)
       DepthHandOverBeforeBindLocked(targets.colors[0], nullptr, 0);
-    const bool smaa = SmaaAfterPs(ps->hash) && SmaaRunLocked(targets.colors[0]);
+    const bool smaa = run_smaa && SmaaRunLocked(targets.colors[0]);
     const bool scaled = UiScaleAfterCompositeLocked(targets.colors[0]);
     if (smaa || scaled) {
       g_bound.framebuffer = nullptr;
@@ -14908,7 +14924,7 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
   // too (the only draws not pushed when pushing is on).
   const bool point_ring = !pushed && call.primitive == kPointList && s.point_sprite_gs && IsDeko3D() &&
                           banjo::renut_gpu::PushConstantsOn() && PointFastStateOn();
-  const bool fast_usable = (pushed || point_ring) && persistent_sc && !(ps && DrawSummaryOf(*ps).composite);
+  const bool fast_usable = (pushed || point_ring) && persistent_sc && !(ps_composite || mw3_composite);
   StoreFastStateLocked(call, vs, store_device_ps, store_depth_only, declaration, shader_strides, declaration_va != 0,
                        targets, viewport, key, pipeline, texture_mask, nullptr, sc.alpha_test_func,
                        geometry.per_instance, fast_usable);
