@@ -52,7 +52,7 @@ Copy the release package contents to `sdmc:/switch/mw3-nx/`, then copy your extr
 sdmc:/switch/mw3-nx/
   COD_MW3.nro                <- Singleplayer Campaign & Special Ops
   COD_MW3_MP.nro             <- Offline Multiplayer + embedded Bot Warfare v2.4.1
-  COD_MW3.toml               <- Release settings (Very Low preset, logging & profiling OFF)
+  COD_MW3.toml               <- Release settings (v1.0.1 tuned graphics, logging & profiling OFF)
   deko3d_glsl.bin            <- Pre-translated GLSL shader package (36,520 shaders)
   deko3d_shaders.bin         <- Precompiled Maxwell DKSH shader cache
   game/                      <- Your Xbox 360 MW3 dump (default.xex, default_mp.xex, *.ff, *.iwd, bink/, ...)
@@ -113,10 +113,10 @@ Use the tables below to verify that your release files and Xbox 360 inputs match
 
 | File | Size | SHA-256 | MD5 |
 | --- | --- | --- | --- |
-| `mw3-nx-v1.0.0.zip` | `389,211,399 B` (`371.18 MiB`) | `71f255e3b45d3a3be7198273e6ef49244094f2ab09843b41868c67aeb92c77d1` | `6bf3c7e4c1c86da61f192445471416bf` |
+| `mw3-nx-v1.0.1.zip` | `389,211,565 B` (`371.18 MiB`) | `35bbbcb7ae1f3223eef83b7f51432f04b3748df2087901983f5b69958989546f` | `149180532c64522d34e5c9479462bb65` |
 | `COD_MW3.nro` (SP + Spec Ops) | `66,584,623 B` (`63.50 MiB`) | `a6189a0e1bf42700f365cfefc84573648e75e6a3d0f1002a1b8345351e4267b9` | `eba7c65cd2e4063791a6bb52d18b5279` |
 | `COD_MW3_MP.nro` (MP + Bot Warfare) | `68,227,119 B` (`65.07 MiB`) | `4405c63bbed2063a6a647d65ae1178ea028ffdbe4e87d73b420b917532f344cf` | `5b28b11b128f794fa1355e980db6e2d2` |
-| `COD_MW3.toml` (Release, logs OFF) | `2,164 B` | `cf7f0c6ae3cc8d83bb25689e7cc1700ff9a99d19ea565b5573ac9522788136d8` | `2e9f36b5fbf6d3de87e418d6120402d8` |
+| `COD_MW3.toml` (v1.0.1, Better Default Graphics, logs OFF) | `2,430 B` | `5be09ecd2b8e1c9f7209d95a21b0f18ad092264192a84ab29ce066ab1391baff` | `5cb492d03fe7e22c46652be05b110eb3` |
 | `deko3d_glsl.bin` (`36,520` shaders) | `164,764,336 B` (`157.13 MiB`) | `004fa178b5f1ef1b2898d854aea1693fc237b2e124531d18ededa24eaed3da54` | `5a9069f8c91d73859d71aacfa4a5a21c` |
 | `deko3d_shaders.bin` (Maxwell DKSH) | `560,708,920 B` (`534.73 MiB`) | `795bddbee336f9a892b0f2a4bbfc77a61bc473118acdd8afb30cce5bf71c5f48` | `debc4859e406d6893690c73b835da956` |
 
@@ -270,7 +270,8 @@ Hold **`+` + `−`** at any time to open the live overlay menu (saved automatica
 
 ### Streamlined `Graphics` Tab (`Very Low` Default)
 
-- **`Graphics Preset (CPU/GPU)`:** **`Very Low`** *(Default)*, plus `Stock`, `Medium`, `Low`, `Lowest`, and `Custom`.
+- **`COD_MW3.toml` (v1.0.1 Optimized Default Graphics):** Release `COD_MW3.toml` ships pre-tuned for balanced Switch visuals and performance (`banjo_renut_dynamic_resolution_handheld = true`, `Far Objects = Simple`, `Far Distance = 900`, `Model Detail = Stock`, `Shadow Far Cull = Aggressive`, `Skip Depth Prepass = On`, `Sun Shadow Scale = 0.25`, `FX Clouds / Ragdoll = Off`, `Mip Bias = 1.0`, `DOF / Glow / Distortion / Detail Map = Stock`, `7` MP bots for `4v4`).
+- **`Graphics Preset (CPU/GPU)`:** **`Very Low`** *(Built-in Reset Default)*, plus `Stock`, `Medium`, `Low`, `Lowest`, and `Custom` (shipped in v1.0.1 `COD_MW3.toml`).
 - Selecting a preset tunes both **native Switch engine-level optimizations** and **IW5 graphics CVARs** together (changing any preset-controlled option individually switches the preset label to `Custom`):
   - **Native Scene & LOD Pipeline (BO2-adapted):** `Far Objects` (`Simple` keep large silhouettes / `Hide` / `Stock`), `Far Draw Distance` (`900`–`3000` / `Stock`), `Model Detail Native` (`1.0x`–`4.0x` LOD bias), `Shadow Far Cull` (`Medium` / `Aggressive`), and `Skip Depth Prepass` (eliminates non-stencil depth prepass draws and promotes opaque color Z-write).
   - **Engine Quality & Post-FX:** World/Sun/Spot Shadows, Fast Sun Shadow, Sun Shadow Resolution Scale, Depth of Field, Glow, Screen Distortion, Specular Lighting, Detail Maps, Impact Marks, FX Clouds, Shell Brass, Ragdolls & Ragdoll Max Count, and Texture Mip Bias.
