@@ -8,8 +8,8 @@ Copy the contents of `mw3-nx/` to `sdmc:/switch/mw3-nx/`:
 - `COD_MW3.toml` — Release settings (`Very Low` preset default; all logging & profiling OFF for max FPS)
 - `deko3d_glsl.bin` — Pre-translated Deko3D shader GLSL package (36,520 shaders)
 - `deko3d_shaders.bin` — Precompiled Maxwell DKSH shader cache
-- `game/` — Your extracted Xbox 360 MW3 Base game files (`default.xex`, `default_mp.xex`, `.ff`, `.iwd`, `bink/`, etc.)
-- `Update/` — Place TU24 (`tu00000002_00000000` raw STFS OR extracted `default.xexp`, `default_mp.xexp`, `patch*.ff`, `*.pak`)
+- `game/` — Your extracted Xbox 360 **`Call of Duty: Modern Warfare 3 (USA, Europe)`** Base game files (`Title ID: 415608CB`, `Media ID: 30775D59`, Region Free `0xFFFFFFFF`, Base `0.0.0.2`: `default.xex`, `default_mp.xex`, `.ff`, `.iwd`, `bink/`, etc.)
+- `Update/` — Place TU24 (`tu00000002_00000000` for `415608CB / 30775D59` raw STFS OR extracted `default.xexp`, `default_mp.xexp`, `patch*.ff`, `*.pak`)
 - `dlc/` — Optional: place raw MW3 STFS DLC packages here; auto-extracted & verified with progress bar on first launch
 - `mods/` — Optional: external Bot Warfare overrides (`mods/bot_warfare/scriptdata/botnames.txt`, `waypoints/*.csv`)
 

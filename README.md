@@ -36,7 +36,17 @@
 
 ## How to Install
 
-Copy the release package contents to `sdmc:/switch/mw3-nx/`, then copy your extracted Xbox 360 **Call of Duty: Modern Warfare 3** game files into `sdmc:/switch/mw3-nx/game/`:
+> [!IMPORTANT]
+> **Required Xbox 360 Game Version:** You must use the exact matching retail release listed below — other regional editions (e.g. German, French, Italian, Spanish, Russian, Japanese) have different `Media ID` / `default.xex` / TU24 binaries and will **not** work:
+> - **Release / Region:** `Call of Duty: Modern Warfare 3 (USA, Europe)` — Xbox 360 Retail, **Region Free (`0xFFFFFFFF`)**, English
+> - **Title ID:** `415608CB`
+> - **Media ID:** `30775D59`
+> - **Base Executables:** `default.xex` & `default_mp.xex` (Base `0.0.0.2`)
+> - **Required Title Update:** **Title Update 24 (TU24)** — `tu00000002_00000000` (`415608CB` / `30775D59`)
+>
+> Verify your files against [Verified File Sizes & Checksums](#verified-file-sizes--checksums) below.
+
+Copy the release package contents to `sdmc:/switch/mw3-nx/`, then copy your extracted Xbox 360 **Call of Duty: Modern Warfare 3 (USA, Europe)** game files into `sdmc:/switch/mw3-nx/game/`:
 
 ```text
 sdmc:/switch/mw3-nx/
