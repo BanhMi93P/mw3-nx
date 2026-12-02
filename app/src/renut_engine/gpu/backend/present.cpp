@@ -38,6 +38,8 @@
 #include <plume_deko3d.h>  // banjo-nx: banjo_renut_capture_raw's format check
 #endif
 
+int Mw3VsyncTargetFps();
+
 // banjo-nx (2026-10-17, deko3d renderer tests): the captures copy the game's frame texture as it is (4-byte formats only,
 // its channels as BGRA), without the scan-out pass: which of the two a wrong capture comes from.
 REXCVAR_DEFINE_BOOL(banjo_renut_capture_raw, false, "Banjo/Renut",
@@ -57,7 +59,7 @@ REXCVAR_DEFINE_BOOL(banjo_renut_game_gamma, false, "Banjo/Renut",
                     "Apply the gamma ramp the game loads to the output, as the Xbox 360's display and banjo-nx's own "
                     "renderer do (N&B's darkens the midtones, about x^1.17). Off: Renut's output as before");
 
-REXCVAR_DEFINE_BOOL(renut_vsync, true, "Nuts&Bolts/Graphics",
+REXCVAR_DEFINE_BOOL(renut_vsync, false, "Nuts&Bolts/Graphics",
                     "Show each frame at the display's refresh: no tearing, and the game runs at "
                     "the refresh rate (frame_cap then only limits below it). Off shows frames at "
                     "once, with tearing.");
@@ -83,12 +85,22 @@ namespace {
 // makes the change by recreating the swapchain, which needsResize asks for.
 void ApplyVsync(VideoState &s) {
   static bool applied = true;
-  const bool vsync = REXCVAR_GET(renut_vsync);
-  if (vsync == applied)
-    return;
-  s.swap_chain->setVsyncEnabled(vsync);
-  applied = vsync;
-  RGPU_INFO("Vsync {}", vsync ? "on" : "off");
+  static uint32_t applied_interval = 0;
+  const int vsync_fps = Mw3VsyncTargetFps();
+  const bool vsync = (vsync_fps > 0) || REXCVAR_GET(renut_vsync);
+  const uint32_t interval = (vsync && vsync_fps == 30) ? 2u : 1u;
+  if (vsync != applied) {
+    s.swap_chain->setVsyncEnabled(vsync);
+    applied = vsync;
+    RGPU_INFO("Vsync {}", vsync ? "on" : "off");
+  }
+  if (interval != applied_interval) {
+#if defined(PLUME_DEKO3D)
+    plume::Deko3DSetSwapIntervalLive(s.swap_chain.get(), interval);
+#endif
+    applied_interval = interval;
+    RGPU_INFO("Swap interval {}", interval);
+  }
 }
 
 void RebuildSwapChain(VideoState &s) {

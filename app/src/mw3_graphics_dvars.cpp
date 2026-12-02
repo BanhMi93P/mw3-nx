@@ -19,6 +19,7 @@
 #include <rex/string.h>
 
 #include "mw3_gsc_loader.h"
+#include "mw3_lod_opt.h"
 
 extern std::atomic<uint64_t> g_banjo_game_frames;
 
@@ -44,28 +45,28 @@ REX_EXTERN(__imp__sub_82306080);  // Dvar_SetFloat
 #define MW3_DVAR_SET_FLOAT __imp__sub_82306080
 #endif
 
-// Shadows (Stock by default)
-REXCVAR_DEFINE_STRING(mw3_gfx_shadows, "Stock", "MW3/Graphics",
+// Shadows (Very Low preset defaults; selectable in PLUS+MINUS -> Graphics)
+REXCVAR_DEFINE_STRING(mw3_gfx_shadows, "0", "MW3/Graphics",
                       "Dynamic shadow maps (sm_enable): Stock, 1 (On), or 0 (Off)");
-REXCVAR_DEFINE_STRING(mw3_gfx_sun_shadows, "Stock", "MW3/Graphics",
+REXCVAR_DEFINE_STRING(mw3_gfx_sun_shadows, "0", "MW3/Graphics",
                       "Sun directional shadows (sm_sunEnable): Stock, 1 (On), or 0 (Off)");
-REXCVAR_DEFINE_STRING(mw3_gfx_spot_shadows, "Stock", "MW3/Graphics",
+REXCVAR_DEFINE_STRING(mw3_gfx_spot_shadows, "0", "MW3/Graphics",
                       "Spotlight shadows (sm_spotEnable): Stock, 1 (On), or 0 (Off)");
-REXCVAR_DEFINE_STRING(mw3_gfx_fast_sun_shadow, "Stock", "MW3/Graphics",
+REXCVAR_DEFINE_STRING(mw3_gfx_fast_sun_shadow, "1", "MW3/Graphics",
                       "Fast sun shadow filter (sm_fastSunShadow): Stock, 1 (On), or 0 (Off)");
 REXCVAR_DEFINE_STRING(mw3_gfx_quality_spot_shadow, "Stock", "MW3/Graphics",
                       "High-quality spot shadow filter (sm_qualitySpotShadow): Stock, 1 (On), or 0 (Off)");
-REXCVAR_DEFINE_STRING(mw3_gfx_sun_shadow_scale, "Stock", "MW3/Graphics",
+REXCVAR_DEFINE_STRING(mw3_gfx_sun_shadow_scale, "0.5", "MW3/Graphics",
                       "Sun shadow texel scale (sm_sunShadowScale): Stock, 0.25, 0.5, 0.75, 1.0");
 REXCVAR_DEFINE_STRING(mw3_gfx_shadow_max_lights, "Stock", "MW3/Graphics",
                       "Max simultaneous shadow-casting lights (sm_maxLights): Stock, 1, 2, 4");
 
-// Post-Processing & Effects (Stock by default)
-REXCVAR_DEFINE_STRING(mw3_gfx_dof, "Stock", "MW3/Graphics",
+// Post-Processing & Effects
+REXCVAR_DEFINE_STRING(mw3_gfx_dof, "0", "MW3/Graphics",
                       "Depth of field (r_dof_enable): Stock, 1 (On), or 0 (Off)");
-REXCVAR_DEFINE_STRING(mw3_gfx_glow, "Stock", "MW3/Graphics",
+REXCVAR_DEFINE_STRING(mw3_gfx_glow, "0", "MW3/Graphics",
                       "Bloom / glow pass (r_glow_allowed): Stock, 1 (On), or 0 (Off)");
-REXCVAR_DEFINE_STRING(mw3_gfx_distortion, "Stock", "MW3/Graphics",
+REXCVAR_DEFINE_STRING(mw3_gfx_distortion, "0", "MW3/Graphics",
                       "Heat / refractive distortion (r_distortion): Stock, 1 (On), or 0 (Off)");
 REXCVAR_DEFINE_STRING(mw3_gfx_fog, "Stock", "MW3/Graphics",
                       "World atmospheric fog (r_fog): Stock, 1 (On), or 0 (Off)");
@@ -74,12 +75,12 @@ REXCVAR_DEFINE_STRING(mw3_gfx_film_tweaks, "Stock", "MW3/Graphics",
 REXCVAR_DEFINE_STRING(mw3_gfx_water, "Stock", "MW3/Graphics",
                       "Water simulation & shading (r_drawWater): Stock, 1 (On), or 0 (Off)");
 
-// Materials, Lighting & Detail (Stock by default)
+// Materials, Lighting & Detail
 REXCVAR_DEFINE_STRING(mw3_gfx_specular, "Stock", "MW3/Graphics",
                       "Specular highlights (r_specularMap): Stock, 1 (Unchanged), or 0 (None)");
 REXCVAR_DEFINE_STRING(mw3_gfx_normal_map, "Stock", "MW3/Graphics",
                       "Normal maps (r_normalMap): Stock, 1 (Unchanged), or 0 (Flat)");
-REXCVAR_DEFINE_STRING(mw3_gfx_detail_map, "Stock", "MW3/Graphics",
+REXCVAR_DEFINE_STRING(mw3_gfx_detail_map, "0", "MW3/Graphics",
                       "Detail maps (r_detailMap): Stock, 1 (Unchanged), or 0 (Off)");
 REXCVAR_DEFINE_STRING(mw3_gfx_hero_lighting, "Stock", "MW3/Graphics",
                       "Hero character lighting (r_heroLighting): Stock, 1 (On), or 0 (Off)");
@@ -89,27 +90,27 @@ REXCVAR_DEFINE_STRING(mw3_gfx_force_lod, "Stock", "MW3/Graphics",
                       "Force model LOD (r_forceLod): Stock, 4 (Auto/None), 0 (High), 1 (Med), 2 (Low), 3 (Lowest)");
 REXCVAR_DEFINE_STRING(mw3_gfx_draw_distance, "Stock", "MW3/Graphics",
                       "Far clip draw distance (r_zfar): Stock, 0 (Unlimited), 2000, 4000, 8000, 16000");
-REXCVAR_DEFINE_STRING(mw3_gfx_mip_bias, "Stock", "MW3/Graphics",
+REXCVAR_DEFINE_STRING(mw3_gfx_mip_bias, "0.5", "MW3/Graphics",
                       "Texture mip LOD bias (r_texFilterMipBias): Stock, -1.0, 0.0, 0.5, 1.0, 2.0");
 
-// Particles, Decals, Physics & Camera (Stock by default)
+// Particles, Decals, Physics & Camera
 REXCVAR_DEFINE_STRING(mw3_gfx_fx, "Stock", "MW3/Graphics",
                       "Particle effects (fx_enable): Stock, 1 (On), or 0 (Off)");
 REXCVAR_DEFINE_STRING(mw3_gfx_fx_clouds, "Stock", "MW3/Graphics",
                       "Smoke/dust cloud effects (fx_drawClouds): Stock, 1 (On), or 0 (Off)");
-REXCVAR_DEFINE_STRING(mw3_gfx_fx_marks, "Stock", "MW3/Graphics",
+REXCVAR_DEFINE_STRING(mw3_gfx_fx_marks, "0", "MW3/Graphics",
                       "Bullet holes & scorch marks (fx_marks): Stock, 1 (On), or 0 (Off)");
 REXCVAR_DEFINE_STRING(mw3_gfx_fx_omni_light, "Stock", "MW3/Graphics",
                       "FX omni lights (fx_draw_omniLight): Stock, 1 (On), or 0 (Off)");
 REXCVAR_DEFINE_STRING(mw3_gfx_fx_spot_light, "Stock", "MW3/Graphics",
                       "FX spotlights (fx_draw_spotLight): Stock, 1 (On), or 0 (Off)");
-REXCVAR_DEFINE_STRING(mw3_gfx_brass, "Stock", "MW3/Graphics",
+REXCVAR_DEFINE_STRING(mw3_gfx_brass, "0", "MW3/Graphics",
                       "Ejected shell casings (cg_brass): Stock, 1 (On), or 0 (Off)");
 REXCVAR_DEFINE_STRING(mw3_gfx_blood, "Stock", "MW3/Graphics",
                       "Blood splatter effects (cg_blood): Stock, 1 (On), or 0 (Off)");
 REXCVAR_DEFINE_STRING(mw3_gfx_ragdoll, "Stock", "MW3/Graphics",
                       "Ragdoll body physics (ragdoll_enable): Stock, 1 (On), or 0 (Off)");
-REXCVAR_DEFINE_STRING(mw3_gfx_ragdoll_max, "Stock", "MW3/Graphics",
+REXCVAR_DEFINE_STRING(mw3_gfx_ragdoll_max, "4", "MW3/Graphics",
                       "Max simultaneous ragdolls (ragdoll_max_simulating): Stock, 0, 4, 8, 16");
 REXCVAR_DEFINE_STRING(mw3_gfx_fov, "Stock", "MW3/Graphics",
                       "Field of view (cg_fov): Stock, 65, 70, 75, 80, 85, 90, 95, 100");
@@ -571,6 +572,7 @@ const std::vector<DvarSpec> &AllDvarSpecs() {
 }
 
 void NotifyChanged() {
+  mw3::lod::RefreshFromCvars();
   g_dirty_epoch.fetch_add(1, std::memory_order_release);
 }
 

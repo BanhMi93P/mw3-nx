@@ -338,21 +338,24 @@ void ExpandLoop(const u8 *src, u32 src_stride, u8 *dst, u32 dst_stride, u32 coun
   u8 pick[4];
   for (u32 i = 0; i < 4; ++i)
     pick[i] = swizzle[i] < 6 ? swizzle[i] : 4;  // 4: 0, 5: 1; the rest read 0
-  // banjo-nx (2026-10-23, batch 5): the identity swizzle (most elements) stores the four decoded slots as they are:
-  // the indexed picks of the general loop were its hottest line (vertex_format.cpp:250, 4 % of the render thread at
-  // high clocks). The same bytes.
-  if (pick[0] == 0 && pick[1] == 1 && pick[2] == 2 && pick[3] == 3) {
+  // Keep slots [0..5] initialized outside the loop: formats only write [0..components-1],
+  // leaving trailing {0, 0, 1} and swizzle {0, 1} intact without re-initializing 24B per vertex.
+  float c[6] = {0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 1.0f};
+  const u32 p0 = pick[0], p1 = pick[1], p2 = pick[2], p3 = pick[3];
+  if (p0 == 0 && p1 == 1 && p2 == 2 && p3 == 3) {
     for (u32 v = 0; v < count; ++v, src += src_stride, dst += dst_stride) {
-      float c[6] = {0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 1.0f};
+      if (v + 4 < count)
+        __builtin_prefetch(src + src_stride * 4);
       decode(src, c);
       std::memcpy(dst, c, 16);
     }
     return;
   }
   for (u32 v = 0; v < count; ++v, src += src_stride, dst += dst_stride) {
-    float c[6] = {0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 1.0f};
+    if (v + 4 < count)
+      __builtin_prefetch(src + src_stride * 4);
     decode(src, c);
-    const float out[4] = {c[pick[0]], c[pick[1]], c[pick[2]], c[pick[3]]};
+    const float out[4] = {c[p0], c[p1], c[p2], c[p3]};
     std::memcpy(dst, out, sizeof(out));
   }
 }
@@ -374,6 +377,23 @@ void ExpandElement(const HostVertexElement &e, const u8 *src, u32 src_stride, u8
   // banjo-nx (2026-10-23, batch 6): the packed formats from PackedComponentTables (DecodeComponent's own results).
   case k8_8_8_8: {
     const float *t8 = PackedComponentTables().b8[TableIndex(type)];
+    const u32 s0 = type.swizzle[0], s1 = type.swizzle[1], s2 = type.swizzle[2], s3 = type.swizzle[3];
+    if (s0 < 4 && s1 < 4 && s2 < 4 && s3 < 4) {
+      const u32 sh0 = s0 * 8u, sh1 = s1 * 8u, sh2 = s2 * 8u, sh3 = s3 * 8u;
+      for (u32 v = 0; v < count; ++v, src += src_stride, dst += dst_stride) {
+        if (v + 4 < count)
+          __builtin_prefetch(src + src_stride * 4);
+        const u32 w = word(src, 0);
+        const float out[4] = {
+            t8[(w >> sh0) & 0xFFu],
+            t8[(w >> sh1) & 0xFFu],
+            t8[(w >> sh2) & 0xFFu],
+            t8[(w >> sh3) & 0xFFu],
+        };
+        std::memcpy(dst, out, 16);
+      }
+      break;
+    }
     expand([&](const u8 *p, float c[6]) {
       const u32 w = word(p, 0);
       for (u32 i = 0; i < 4; ++i)
@@ -464,6 +484,28 @@ void ExpandElement(const HostVertexElement &e, const u8 *src, u32 src_stride, u8
     });
     break;
   case k16_16_Float:
+#if defined(__aarch64__)
+    if (((type.swizzle[0] == 0 && type.swizzle[1] == 1) ||
+         (type.swizzle[0] == 1 && type.swizzle[1] == 0)) &&
+        (type.swizzle[2] == 2 || type.swizzle[2] == 4) &&
+        (type.swizzle[3] == 3 || type.swizzle[3] == 5)) {
+      const bool swap_halves = type.swizzle[0] == 1;
+      for (u32 v = 0; v < count; ++v, src += src_stride, dst += dst_stride) {
+        if (v + 4 < count)
+          __builtin_prefetch(src + src_stride * 4);
+        const u32 raw = word(src, 0);
+        const u32 w = swap_halves ? ((raw >> 16) | (raw << 16)) : raw;
+        if (HalvesFinite(w)) [[likely]] {
+          const uint32x2_t pairs = vset_lane_u32(0x3C000000u, vdup_n_u32(w), 1);
+          vst1q_u8(dst, vreinterpretq_u8_f32(vcvt_f32_f16(vreinterpret_f16_u32(pairs))));
+        } else {
+          const float out[4] = {HalfToFloat(u16(w)), HalfToFloat(u16(w >> 16)), 0.0f, 1.0f};
+          std::memcpy(dst, out, 16);
+        }
+      }
+      break;
+    }
+#endif
     expand([&](const u8 *p, float c[6]) {
       const u32 w = word(p, 0);
 #if defined(__aarch64__)
@@ -480,6 +522,28 @@ void ExpandElement(const HostVertexElement &e, const u8 *src, u32 src_stride, u8
     });
     break;
   case k16_16_16_16_Float:
+#if defined(__aarch64__)
+    if ((type.swizzle[0] == 0 && type.swizzle[1] == 1 && type.swizzle[2] == 2 && type.swizzle[3] == 3) ||
+        (type.swizzle[0] == 1 && type.swizzle[1] == 0 && type.swizzle[2] == 3 && type.swizzle[3] == 2)) {
+      const bool swap_halves = type.swizzle[0] == 1;
+      for (u32 v = 0; v < count; ++v, src += src_stride, dst += dst_stride) {
+        if (v + 4 < count)
+          __builtin_prefetch(src + src_stride * 4);
+        const u32 r0 = word(src, 0), r1 = word(src, 1);
+        const u32 w0 = swap_halves ? ((r0 >> 16) | (r0 << 16)) : r0;
+        const u32 w1 = swap_halves ? ((r1 >> 16) | (r1 << 16)) : r1;
+        if (HalvesFinite(w0) && HalvesFinite(w1)) [[likely]] {
+          const uint32x2_t pairs = vset_lane_u32(w1, vdup_n_u32(w0), 1);
+          vst1q_u8(dst, vreinterpretq_u8_f32(vcvt_f32_f16(vreinterpret_f16_u32(pairs))));
+        } else {
+          const float out[4] = {HalfToFloat(u16(w0)), HalfToFloat(u16(w0 >> 16)),
+                                HalfToFloat(u16(w1)), HalfToFloat(u16(w1 >> 16))};
+          std::memcpy(dst, out, 16);
+        }
+      }
+      break;
+    }
+#endif
     expand([&](const u8 *p, float c[6]) {
       const u32 w0 = word(p, 0), w1 = word(p, 1);
 #if defined(__aarch64__)

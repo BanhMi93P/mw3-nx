@@ -3,14 +3,30 @@
 ## SD Card Layout
 Copy the contents of `mw3-nx/` to `sdmc:/switch/mw3-nx/`:
 
-- `COD_MW3.nro` — Single Player & Special Ops
-- `COD_MW3.toml` — User settings (delete to regenerate defaults; set `profile = "safe"` if troubleshooting)
-- `deko3d_glsl.bin` — Pre-translated Deko3D shader GLSL package (required for Switch visuals)
-- `game/` — Copy your extracted Xbox 360 MW3 Base game files here (`default.xex`, `.ff`, `.iwd`, `bink/`, etc.)
-- `Update/` — Place TU24 (`tu00000024_00000000` raw STFS OR already extracted `default.xexp`, `default_mp.xexp`, `patch*.ff`, `*.pak`)
-- `dlc/` — Place raw MW3 STFS DLC packages here; auto-extracted on startup with progress bar and raw files removed after verification
-- `logs/archive/` — Save diagnostic/crash logs (`logs/rex/rex_crash.log`, `logs/rex/rex_stderr.log`)
+- `COD_MW3.nro` — Singleplayer Campaign & Special Ops (`default.xex`)
+- `COD_MW3_MP.nro` — Offline Multiplayer + embedded Bot Warfare v2.4.1 (`default_mp.xex`)
+- `COD_MW3.toml` — Release settings (`Very Low` preset default; all logging & profiling OFF for max FPS)
+- `deko3d_glsl.bin` — Pre-translated Deko3D shader GLSL package (36,520 shaders)
+- `deko3d_shaders.bin` — Precompiled Maxwell DKSH shader cache
+- `game/` — Your extracted Xbox 360 MW3 Base game files (`default.xex`, `default_mp.xex`, `.ff`, `.iwd`, `bink/`, etc.)
+- `Update/` — Place TU24 (`tu00000002_00000000` raw STFS OR extracted `default.xexp`, `default_mp.xexp`, `patch*.ff`, `*.pak`)
+- `dlc/` — Optional: place raw MW3 STFS DLC packages here; auto-extracted & verified with progress bar on first launch
+- `mods/` — Optional: external Bot Warfare overrides (`mods/bot_warfare/scriptdata/botnames.txt`, `waypoints/*.csv`)
 
-## Controls & Settings Menu
-- Hold `PLUS + MINUS` (`(+)+(-)`) anytime in-game to open the Settings / Debug Menu (FPS overlay, Profiler HUD, resolution, VSync, button remapping).
-- Hold `A + B + X + Y + L + R` if you changed menu combo away from `PLUS+MINUS`.
+## IMPORTANT: Create TWO Sphaira 39-Bit NSP Forwarders (4-Core Mode)
+Album applet mode will run out of memory. Use **Sphaira -> Options -> Install Forwarder** with **39-bit address space** enabled to create **BOTH** forwarders:
+1. `sdmc:/switch/mw3-nx/COD_MW3.nro` (Singleplayer & Spec Ops)
+2. `sdmc:/switch/mw3-nx/COD_MW3_MP.nro` (Multiplayer & Bot Warfare)
+
+- **4-Core Unlock:** On the 1st launch of each forwarder, the app writes `sdmc:/atmosphere/contents/<ForwarderTitleID>/exefs/main.npdm`. Close and relaunch once so Atmosphere unlocks CPU Cores 0-3 (Core 3 capped <= 30% for Horizon stability).
+
+## Recommended Switch Overclock
+- **CPU:** `1428 MHz` | **GPU:** `460 MHz` | **RAM:** `1330 MHz`
+
+## Switch Controls & Menus
+- **Menus:** Nintendo `A` Confirm / `B` Back / `X` / `Y`
+- **Combat (Default Shooter):** `B` Jump | `A` Crouch/Prone | `Y` Reload/Use | `X` Swap Weapon | `ZL`/`ZR` Aim/Fire | `L`/`R` Grenades
+- **`PLUS + MINUS` (`+` + `-`):** Open/Close In-Game Settings & Graphics Menu (`Very Low` preset, `VSync Mode` 30/40/60 fps, `MP Bot Count`, `Player Name`, `Show FPS`, `Perf Logs`).
+- **Multiplayer Bot Warfare (`COD_MW3_MP.nro`):**
+  - Open **System Link -> Create Match -> Start Match** (11 bots auto-fill for 6v6 by default; change live in `+` + `-` -> `Settings` -> `MP Bot Count`).
+  - Press **`D-Pad Down`** in-game to open the advanced **Bot Warfare v2.4.1** menu (`ZL`/`ZR` scroll, `B` select, `D-Pad Down` back/close) to configure bot difficulty, fill mode, teams, killstreaks, loadouts, and behavior.

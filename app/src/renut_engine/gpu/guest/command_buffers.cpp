@@ -762,12 +762,15 @@ void ReleaseSpareBuffers() {
 // An arena grows by doubling while small and by a quarter past 8 MB (doubling a 30 MB arena asks for 60 MB in one
 // piece, beside the 30 it copies from); when that allocation fails, the spare buffers go back to the heap and it is
 // asked again for no more than the arena needs (and only then does the failure stand).
-constexpr size_t kArenaQuarterFrom = 8u << 20;
+constexpr size_t kArenaInitialMin = 64u << 10;
+constexpr size_t kArenaQuarterFrom = 16u << 20;
 template <typename Arena>
 void ReserveArena(Arena &arena, size_t size) {
   const size_t cap = arena.capacity();
   if (size > cap) {
-    const size_t want = cap < kArenaQuarterFrom ? std::max(size, cap * 2) : std::max(size, cap + cap / 4);
+    const size_t grown = cap == 0 ? kArenaInitialMin
+                                  : (cap < kArenaQuarterFrom ? cap * 2 : cap + cap / 2);
+    const size_t want = std::max(size, grown);
     try {
       arena.reserve(want);
     } catch (const std::bad_alloc &) {

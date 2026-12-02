@@ -25,6 +25,7 @@
 #include <rex/ppc/context.h>
 
 #include "cpu/banjo_hot_common.h"
+#include "mw3_lod_opt.h"
 
 // katamari-nx (2026-10-30): the in-run A/B's target in its off half (renut_engine/gpu/banjo_renut_tuning.cpp); target 70
 // sends every localized copy's hook to the generated original for that half.

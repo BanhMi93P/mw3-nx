@@ -156,6 +156,11 @@ REXCVAR_DEFINE_BOOL(banjo_renut_dynamic_texture_rows, true, "Banjo/Renut",
                     "768x256 RGBA32F textures written in turn, 3 MB a frame read, swapped and uploaded). Same texels. "
                     "false: the whole texture every frame, as before")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(banjo_renut_dynamic_texture_3d, true, "Banjo/Renut",
+                    "MW3 (exact): a dynamic single-mip tiled 3D texture (e.g. $model_lighting, 512x256x4) uploads only "
+                    "the 32x16 macro-tile boxes whose 4 KB pages were written since its last upload (store cards). "
+                    "false: re-untiles and uploads the whole 3D texture on any dirty card")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 // Port 171 (from fnxf_xiii, its notes of 2026-10-28 and 11-05): see UntileHelpers.
 REXCVAR_DEFINE_BOOL(banjo_renut_untile_helpers, true, "Banjo/Renut",
                     "A large texture level (256 KB of guest blocks or more) untiled by the render thread and two helper "
@@ -1622,6 +1627,173 @@ bool UploadDirtyRowsLocked(HostTexture &t, const TextureFetch &fetch) {
   return true;
 }
 
+uint64_t g_3d_partial_uploads[3] = {};  // [0] partial uploads, [1] texels sent, [2] whole-texture texels
+bool UploadDirty3DLocked(HostTexture &t, const TextureFetch &fetch) {
+  static const bool on = REXCVAR_GET(banjo_renut_dynamic_texture_3d);
+  if (!on || !banjo::renut_gpu::StoreCardsOn() || banjo::renut_gpu::StoreCardsVerifyOn() || !t.uploaded ||
+      t.gpu_written || t.zero_levels || t.read_interval == UINT64_MAX || !t.texture)
+    return false;
+  if (t.mip_levels != 1 || fetch.Dimension() != TextureDimension::Tex3D || !fetch.Tiled() ||
+      t.info.decoded_blocks || t.info.block_size != 1 || t.info.host == plume::RenderFormat::UNKNOWN ||
+      t.alloc_width != t.width || t.alloc_height != t.height || t.depth == 0 || t.depth > 64)
+    return false;
+  u32 block_width, block_height;
+  FormatBlockSize(fetch.Format(), block_width, block_height);
+  const TextureLevelLayout layout = GetTextureLevelLayout(fetch, 0);
+  if (block_width != 1 || block_height != 1 || !layout.page || layout.in_tail || layout.pitch_texels < t.width)
+    return false;
+  const uint32_t gbpb = t.info.guest_block_bytes;
+  if (gbpb == 0 || (gbpb & (gbpb - 1u)) != 0)
+    return false;
+  const uint64_t guest_base = (uint64_t(layout.page) << 12) + layout.offset;
+  const uint32_t tiles_wide = (layout.pitch_texels + 31u) >> 5;
+  const uint32_t tiles_high = ((layout.height + 31u) >> 4) & ~1u;
+  const uint32_t vis_tiles_w = (t.width + 31u) >> 5;
+  const uint32_t vis_tiles_h = (t.height + 15u) >> 4;
+  const uint32_t vis_tiles_d = (t.depth + 3u) >> 2;
+  if (!tiles_wide || !tiles_high || !vis_tiles_w || !vis_tiles_h || !vis_tiles_d)
+    return false;
+  const uint64_t tile_bytes = 2048ull * gbpb;
+  const uint64_t total_tiles = uint64_t(vis_tiles_d) * tiles_high * tiles_wide;
+  const uint64_t end_byte = guest_base + total_tiles * tile_bytes;
+  if (end_byte <= guest_base || (guest_base >> 32) != ((end_byte - 1) >> 32))
+    return false;
+  const uint32_t first_page = u32(guest_base >> 12);
+  const uint32_t last_page = u32((end_byte - 1) >> 12);
+  const uint32_t page_count = last_page - first_page + 1;
+  if (page_count == 0 || page_count > 2048)
+    return false;
+  uint8_t dirty_pages[2048];
+  uint32_t dirty_page_total = 0;
+  for (uint32_t i = 0; i < page_count; ++i) {
+    const bool d = !GuestRangeCardsClean(GuestPhysicalPtr<const u8>((first_page + i) << 12), 4096, t.read_interval);
+    dirty_pages[i] = d ? 1u : 0u;
+    dirty_page_total += d ? 1u : 0u;
+  }
+  if (!dirty_page_total || uint64_t(dirty_page_total) * 4 > uint64_t(page_count) * 3)
+    return false;
+
+  const bool exact_4b_half_tile = (gbpb == 4) && ((guest_base & 4095u) == 0u);
+  auto tile_slice_dirty = [&](uint32_t tx, uint32_t ty, uint32_t z) -> bool {
+    const uint32_t tz = z >> 2;
+    const uint64_t tile_idx = (uint64_t(tz) * tiles_high + ty) * tiles_wide + tx;
+    if (exact_4b_half_tile) {
+      const uint64_t page_rel = tile_idx * 2u + ((z >> 1) & 1u);
+      return dirty_pages[page_rel] != 0;
+    }
+    const uint64_t t0 = guest_base + tile_idx * tile_bytes;
+    const uint32_t p0 = u32(t0 >> 12) - first_page;
+    const uint32_t p1 = u32((t0 + tile_bytes - 1) >> 12) - first_page;
+    for (uint32_t p = p0; p <= p1; ++p) {
+      if (dirty_pages[p])
+        return true;
+    }
+    return false;
+  };
+
+  struct Box3D {
+    uint32_t x, y, w, h, z;
+  };
+  constexpr uint32_t kMaxBoxes = 64;
+  Box3D boxes[kMaxBoxes];
+  uint32_t box_count = 0;
+  uint64_t sent_texels = 0;
+  for (uint32_t z = 0; z < t.depth; ++z) {
+    const uint32_t slice_box_start = box_count;
+    for (uint32_t ty = 0; ty < vis_tiles_h; ++ty) {
+      const uint32_t y0 = ty << 4;
+      const uint32_t bh = std::min(16u, t.height - y0);
+      uint32_t tx = 0;
+      while (tx < vis_tiles_w) {
+        if (!tile_slice_dirty(tx, ty, z)) {
+          ++tx;
+          continue;
+        }
+        const uint32_t tx0 = tx++;
+        while (tx < vis_tiles_w &&
+               (tile_slice_dirty(tx, ty, z) ||
+                (tx + 1 < vis_tiles_w && tile_slice_dirty(tx + 1, ty, z)))) {
+          ++tx;
+        }
+        // Trim trailing clean bridging tile if loop ended right after one? Loop invariant ensures tx-1 isn't a bridge
+        // except if the next wasn't checked; avoid empty trailing clean tile explicitly:
+        uint32_t tx1 = tx;
+        while (tx1 > tx0 + 1 && !tile_slice_dirty(tx1 - 1, ty, z))
+          --tx1;
+        const uint32_t x0 = tx0 << 5;
+        const uint32_t bw = std::min(tx1 << 5, t.width) - x0;
+        bool merged = false;
+        for (uint32_t b = slice_box_start; b < box_count; ++b) {
+          if (boxes[b].x == x0 && boxes[b].w == bw && boxes[b].y + boxes[b].h == y0) {
+            boxes[b].h += bh;
+            sent_texels += uint64_t(bw) * bh;
+            merged = true;
+            break;
+          }
+        }
+        if (!merged) {
+          if (box_count == kMaxBoxes)
+            return false;
+          boxes[box_count++] = {x0, y0, bw, bh, z};
+          sent_texels += uint64_t(bw) * bh;
+        }
+      }
+    }
+  }
+  const uint64_t whole_texels = uint64_t(t.width) * t.height * t.depth;
+  if (!box_count || sent_texels * 4 > whole_texels * 3)
+    return false;
+
+  auto &s = State();
+  UploadAllocation staging[kMaxBoxes];
+  uint32_t row_pitches[kMaxBoxes];
+  for (uint32_t i = 0; i < box_count; ++i) {
+    const uint32_t row_bytes = boxes[i].w * t.info.host_block_bytes;
+    row_pitches[i] = (row_bytes + 255u) / 256u * 256u;
+    staging[i] = s.uploads[s.frame].Allocate(uint64_t(row_pitches[i]) * boxes[i].h, 512);
+    if (!staging[i])
+      return false;
+  }
+
+  FlushResolveMipsLocked(t);
+  t.read_interval = CardsInterval();
+  t.resolve_signature = 0;
+  plume::RenderCommandList *cmd = s.command_list;
+  static const uint32_t kProfileLabel = gpu_profile::Label("texture uploads");
+  gpu_profile::Mark(s, kProfileLabel);
+  cmd->barriers(plume::RenderBarrierStage::COPY,
+                plume::RenderTextureBarrier(t.texture.get(), plume::RenderTextureLayout::COPY_DEST));
+  t.layout = plume::RenderTextureLayout::COPY_DEST;
+
+  LevelSource src;
+  src.base = GuestPhysicalPtr<const uint8_t>(u32(guest_base));
+  src.pitch_blocks = layout.pitch_texels;
+  src.height_blocks = layout.height;
+  for (uint32_t i = 0; i < box_count; ++i) {
+    const Box3D &b = boxes[i];
+    LevelSource box_src = src;
+    box_src.x_blocks = layout.tail_x_blocks + b.x;
+    box_src.y_blocks = layout.tail_y_blocks + b.y;
+    box_src.z_offset = layout.tail_z + b.z;
+    const uint32_t slice_pitch = row_pitches[i] * b.h;
+    ReadLevel(t.info, fetch, box_src, b.w, b.h, 1, static_cast<uint8_t *>(staging[i].cpu), row_pitches[i],
+              slice_pitch);
+    const uint32_t row_texels = row_pitches[i] / t.info.host_block_bytes;
+    cmd->copyTextureRegion(
+        plume::RenderTextureCopyLocation::Subresource(t.texture.get(), 0, t.stacked ? b.z : 0),
+        plume::RenderTextureCopyLocation::PlacedFootprint(staging[i].ref.ref, t.info.host, b.w, b.h, 1, row_texels,
+                                                          staging[i].ref.offset),
+        b.x, b.y, t.stacked ? 0u : b.z, nullptr);
+  }
+  ++g_3d_partial_uploads[0];
+  g_3d_partial_uploads[1] += sent_texels;
+  g_3d_partial_uploads[2] += whole_texels;
+  if ((g_3d_partial_uploads[0] & 0x3FFF) == 1)
+    RGPU_INFO("[renut] banjo_renut_dynamic_texture_3d: {} partial 3D uploads so far, {} of {} texels sent",
+              g_3d_partial_uploads[0], g_3d_partial_uploads[1], g_3d_partial_uploads[2]);
+  return true;
+}
+
 void RefreshLinearLocked(HostTexture &t, const TextureFetch &fetch) {
   ApplyUnlocksLocked();
   auto upload = [&](uint64_t hash) {
@@ -2365,7 +2537,8 @@ TextureBinding BindTextureLocked(u32 texture_va, const TextureFetch &device_fetc
         return BindTextureLocked(texture_va, device_fetch, fx);
       if (!t.uploaded || hash != t.content_hash) {
         t.content_hash = hash;
-        t.uploaded = Upload(t, fetch, false);
+        if (!UploadDirty3DLocked(t, fetch))
+          t.uploaded = Upload(t, fetch, false);
       } else if (t.zero_levels && g_frame - t.zero_check_frame >= 8) {
         // dishonored-nx (2026-10-31, dishonored_renut_zero_level_recheck; port 104): a level was all zeros at the upload:
         // the whole data hashed, at most 24 textures a frame, uploaded again once it changed.
@@ -2475,7 +2648,8 @@ bool RefreshBindingLocked(u32 texture_va, const TextureFetch &device_fetch, cons
     const uint64_t hash = CheckedHash(fetch, *t, true);
     if (!t->uploaded || hash != t->content_hash) {
       t->content_hash = hash;
-      t->uploaded = Upload(*t, fetch, false);
+      if (!UploadDirty3DLocked(*t, fetch))
+        t->uploaded = Upload(*t, fetch, false);
     }
   }
   return true;

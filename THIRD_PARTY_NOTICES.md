@@ -1,8 +1,9 @@
 # Third-party notices
 
-This port is built on the work of other projects. Their licenses apply to their code and to the parts of this repository
-derived from it. New code written for this port is copyright (c) 2026 ChanseyIsTheBest and is under the license of the
-folder it is in (see below).
+This port (`mw3-nx`, Call of Duty: Modern Warfare 3 for Nintendo Switch) is built on the work of other projects.
+Their licenses apply to their code and to the parts of this repository derived from it. Port work and additions are by
+[BanhMi93P](https://github.com/BanhMi93P), [ChanseyIsTheBest](https://github.com/ChanseyIsTheBest), and
+[aks796](https://github.com/aks796) under the license of the folder they belong to (see below).
 
 ## Projects this port is derived from
 
@@ -17,6 +18,7 @@ folder it is in (see below).
 | [XenosRecomp](https://github.com/hedge-dev/XenosRecomp) by hedge-dev and contributors, with the changes of the ports above and this one | `shaders/`, `app/thirdparty/reblue-XenosRecomp` | MIT |
 | [culdcept-nx](https://github.com/ChanseyIsTheBest/culdcept-nx) and [culdcept-nx-installer](https://github.com/ChanseyIsTheBest/culdcept-nx-installer) by ChanseyIsTheBest | The audio and movie re-encodes' method: NAME.xmo (`sdk/include/rex/filesystem/xmo.h`, `sdk/src/filesystem/xmo.cpp`), the XMA emulation's Opus frames (`sdk/src/audio/xma_context.cpp` DecodeXmoFrame, `sdk/src/audio/xmo_opus.*`), `tools/switch/nxvideo` (base port 259) | GPL-3.0 |
 | rr6-nx and rr6-nx-installer (Ridge Racer 6's Switch port), sasrt-nx (Sonic & All-Stars Racing Transformed's) | The LZ4 / ZXC block files (`sdk/src/filesystem/lz4_blocks.cpp`), the H.265 movies' container and reader (`sdk/include/rex/filesystem/sfd_hevc.h`, `sdk/src/filesystem/sfd_hevc.cpp`), NAME.opcm (`sdk/include/rex/filesystem/opus_pcm.h`, `sdk/src/filesystem/opus_pcm.cpp`), sasrt-nx's NAME.xmop (in `xmo.*`), the lookup of re-encoded files (`sdk/src/filesystem/devices/host_path_*`) (base port 259) | GPL-3.0 |
+| [iw5-bot-warfare-xenon](https://github.com/codxenon/iw5-bot-warfare-xenon) and [codxe](https://github.com/codxenon/codxe) by codxenon & Bot Warfare contributors | Offline Multiplayer Bot Warfare v2.4.1-xenon GSC scripts, botnames, map waypoints (`app/src/mw3_botwarfare_embedded.*`), and IW5 TU24 runtime ABI/struct offsets (`app/src/mw3_botwarfare_mp.cpp`) | MIT / GSC mod license |
 
 The Horizon (Switch) layer added to `sdk/` is under the SDK's BSD-3-Clause license, and the changes in `shaders/` and
 `app/thirdparty/reblue-XenosRecomp` under XenosRecomp's MIT license, so they can be reused by other ports. The rest of
@@ -81,6 +83,6 @@ components are listed in its `NOTICES.md`.
 
 ## Trademarks
 
-Beautiful Katamari is a trademark of Bandai Namco Entertainment; the icon (`tools/switch/icon/katamari_icon.jpg`,
-`app/icon/app.ico`) is its cover artwork, © Bandai Namco. Nintendo Switch is a trademark of Nintendo. Xbox 360 is a
-trademark of Microsoft. This project is not affiliated with or endorsed by any of them.
+Call of Duty: Modern Warfare 3 is a trademark of Activision Publishing, Inc.; the cover icon (`app/icon/mw3_icon.jpg`)
+is cover artwork © Activision Publishing, Inc. Nintendo Switch is a trademark of Nintendo. Xbox 360 is a trademark of
+Microsoft. This project is not affiliated with or endorsed by any of them.

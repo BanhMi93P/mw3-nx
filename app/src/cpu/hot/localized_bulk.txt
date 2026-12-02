@@ -1,21 +1,15 @@
 sub_821A88A0 # 15936 samples
 sub_8218ABC0 # 12028 samples
-sub_823EE698 # 9260 samples
 sub_82480C50 # 7564 samples
-sub_8247E168 # 7118 samples
-sub_8232D390 # 6562 samples
-sub_823EE970 # 6082 samples
 sub_823C33A0 # 3886 samples
 sub_824001E8 # 3820 samples
 sub_82403D08 # 3674 samples
-sub_823EECE0 # 3616 samples
 sub_82400888 # 3548 samples
 sub_8218C0F0 # 3321 samples
 sub_822EDEA8 # 2828 samples
 sub_823D6848 # 2409 samples
 sub_82315A18 # 2223 samples
 sub_82194240 # 2212 samples
-sub_82472858 # 2188 samples
 sub_82195D88 # 2182 samples
 sub_823D46E8 # 2126 samples
 sub_8240CB60 # 2101 samples
@@ -113,7 +107,6 @@ sub_823D6098 # 269 samples
 sub_823FFDE8 # 260 samples
 sub_82347798 # 259 samples
 sub_82288BB8 # 255 samples
-sub_823EF0E8 # 251 samples
 sub_8228CE88 # 250 samples
 sub_821B79B8 # 240 samples
 sub_82403E18 # 236 samples
@@ -327,7 +320,6 @@ sub_822BA0D0 # 19 samples
 sub_822BB9D8 # 19 samples
 sub_823252E8 # 19 samples
 sub_823DF860 # 19 samples
-sub_823EFD38 # 19 samples
 sub_82490230 # 19 samples
 sub_824CAAD8 # 19 samples
 sub_82115D70 # 18 samples
@@ -476,7 +468,6 @@ sub_824FE438 # 1 samples
 sub_824FEEB0 # 1 samples
 sub_82500210 # 1 samples
 sub_82500778 # 1 samples
-sub_823D3B80
 sub_82423020
 sub_823D37B0
 sub_823CA4A8

@@ -40,6 +40,9 @@
 REXCVAR_DEFINE_BOOL(banjo_wait_absolute_timeouts, false, "Kernel",
                     "A guest wait with an absolute timeout waits until that time by the guest clock (off: it times out "
                     "at once, as before)");
+REXCVAR_DEFINE_BOOL(banjo_wait_poll_timeout_yield_only, true, "Kernel",
+                    "On a wait timeout, only yield when the timeout was 0 ms (poll), so timed waits do not yield "
+                    "after already sleeping");
 
 // Port 167 (from fnxf_xiii, its notes of 2026-10-22 and 10-25): wait_registry.h WaitGuestCallers.
 void rex::system::waitreg::WaitGuestCallers(uint32_t out[5]) {
@@ -72,6 +75,12 @@ REXCVAR_DECLARE(bool, kernel_handle_lookup_striped);  // port 401: system/util/o
 namespace rex::system {
 
 void ApplyGuestCoreLayoutAtWait();  // dishonored-nx (sa2-nx's; port 103): xthread.cpp, RexSetGuestThreadCoreLayout
+
+inline void MaybeYieldOnWaitTimeout(std::chrono::milliseconds timeout_ms) {
+  if (!REXCVAR_GET(banjo_wait_poll_timeout_yield_only) || timeout_ms.count() == 0) {
+    rex::thread::MaybeYield();
+  }
+}
 
 XObject::XObject(Type type) : kernel_state_(nullptr), pointer_ref_count_(1), type_(type) {
   handles_.reserve(10);
@@ -277,7 +286,7 @@ X_STATUS XObject::Wait(uint32_t wait_reason, uint32_t processor_mode, uint32_t a
       return X_STATUS_USER_APC;
     case rex::thread::WaitResult::kTimeout:
       if (poll) REX_SYS_CENSUS(rex::syscount::kCensusWaitPollTimeout, 1);
-      rex::thread::MaybeYield();
+      MaybeYieldOnWaitTimeout(timeout_ms);
       return X_STATUS_TIMEOUT;
     default:
     case rex::thread::WaitResult::kAbandoned:
@@ -315,7 +324,7 @@ X_STATUS XObject::SignalAndWait(XObject* signal_object, XObject* wait_object, ui
       // Or X_STATUS_ALERTED?
       return X_STATUS_USER_APC;
     case rex::thread::WaitResult::kTimeout:
-      rex::thread::MaybeYield();
+      MaybeYieldOnWaitTimeout(timeout_ms);
       return X_STATUS_TIMEOUT;
     default:
     case rex::thread::WaitResult::kAbandoned:
@@ -366,7 +375,7 @@ X_STATUS XObject::WaitMultiple(uint32_t count, XObject** objects, uint32_t wait_
         // Or X_STATUS_ALERTED?
         return X_STATUS_USER_APC;
       case rex::thread::WaitResult::kTimeout:
-        rex::thread::MaybeYield();
+        MaybeYieldOnWaitTimeout(timeout_ms);
         return X_STATUS_TIMEOUT;
       default:
       case rex::thread::WaitResult::kAbandoned:
@@ -390,7 +399,7 @@ X_STATUS XObject::WaitMultiple(uint32_t count, XObject** objects, uint32_t wait_
         // Or X_STATUS_ALERTED?
         return X_STATUS_USER_APC;
       case rex::thread::WaitResult::kTimeout:
-        rex::thread::MaybeYield();
+        MaybeYieldOnWaitTimeout(timeout_ms);
         return X_STATUS_TIMEOUT;
       default:
       case rex::thread::WaitResult::kAbandoned:

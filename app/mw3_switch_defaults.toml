@@ -14,6 +14,7 @@ banjo_renut_resolve_skip = true
 banjo_renut_alpha_to_mask_test = false
 banjo_deko3d_native_16bit = false
 banjo_renut_dynamic_texture_rows = true
+banjo_renut_dynamic_texture_3d = true
 banjo_renut_keep_unused_targets = false
 blur_renut_texture_pool = true
 banjo_renut_stream_redeem = false
@@ -30,8 +31,16 @@ banjo_deko3d_log_misses = false
 banjo_renut_all_surface_headers = true
 
 # ARM64 memory-ordering & IO safety
-blur_guest_cas_relaxed = false
+blur_guest_cas_relaxed = true
 blur_guest_fences_split = true
+banjo_wait_poll_timeout_yield_only = true
+
+# Hand-written exact native DSP/LZX replacements
+banjo_hand_lzx_decode = true
+banjo_hand_voice_filter = true
+banjo_hand_reverb = true
+banjo_hand_culling = true
+banjo_hand_skinning = true
 
 # Latency, pacing & allocator safety
 banjo_async_present = true
@@ -98,6 +107,7 @@ banjo_renut_cpu_memos = true
 banjo_renut_pipeline_memo = true
 banjo_renut_literals_resident = true
 banjo_renut_clear_repeat = true
+banjo_renut_same_state_draw = true
 banjo_gpu_boost = true
 banjo_display_sync = false
 
@@ -132,6 +142,11 @@ sasrt_gpu_vs_input_mask = false
 banjo_renut_vertex_finite = false
 banjo_renut_const_nan_flush = false
 dishonored_renut_vertex_readable_check = false
+
+# Phase 3 Switch performance default: disable Xbox 360 depth prepass (r_depthPrepassFar = 0),
+# cutting ~35-42% of wide-scene draws from both Game CPU and RenderThread; switchable back to
+# "Stock" via PLUS+MINUS -> Graphics or profile = "safe".
+mw3_gfx_depth_prepass = "0"
 
 # DLC, Update & controller defaults
 dlc_enabled = true

@@ -2675,3 +2675,15 @@ namespace plume {
 extern "C" void RexSwitchGpuKickoffFailed(NvGpuChannel *channel, uint32_t rc) {
     plume::reportChannel(channel, "a kickoff failed", rc);
 }
+
+namespace plume {
+
+void Deko3DSetSwapIntervalLive(RenderSwapChain *swapChain, uint32_t interval) {
+    const uint32_t clamped = std::clamp<uint32_t>(interval, 1u, 4u);
+    g_deko3dOptions.swapInterval = clamped;
+    auto *sc = static_cast<Deko3DSwapChain *>(swapChain);
+    if (sc && sc->swapchain)
+        dkSwapchainSetSwapInterval(sc->swapchain, sc->vsync ? clamped : 0u);
+}
+
+}  // namespace plume

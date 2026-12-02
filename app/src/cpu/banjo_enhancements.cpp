@@ -126,6 +126,11 @@ REXCVAR_DECLARE(bool, banjo_hand_memcpy);       // src/cpu/banjo_hot_guest.cpp (
 REXCVAR_DECLARE(bool, banjo_hand_memset);       // src/cpu/banjo_hot_guest.cpp
 REXCVAR_DECLARE(bool, banjo_hand_constants);    // src/cpu/banjo_hot_guest.cpp
 REXCVAR_DECLARE(bool, banjo_hand_state_flush);  // src/cpu/banjo_hot_guest.cpp
+REXCVAR_DECLARE(bool, banjo_hand_lzx_decode);   // src/cpu/mw3_hand_natives.h
+REXCVAR_DECLARE(bool, banjo_hand_voice_filter); // src/cpu/mw3_hand_natives.h
+REXCVAR_DECLARE(bool, banjo_hand_reverb);       // src/cpu/mw3_hand_natives.h
+REXCVAR_DECLARE(bool, banjo_hand_culling);      // src/cpu/mw3_hand_natives.h
+REXCVAR_DECLARE(bool, banjo_hand_skinning);     // src/cpu/mw3_hand_natives.h
 REXCVAR_DECLARE(bool, banjo_gpu_texcoords_unswapped);  // masseffect_native_draws.cpp (from sa2-nx)
 REXCVAR_DECLARE(bool, banjo_gpu_no_texture_signs);  // masseffect_native_draws.cpp (from sa2-nx)
 REXCVAR_DECLARE(bool, banjo_gpu_texture_signs_per_slot);  // masseffect_native_draws.cpp
@@ -308,6 +313,7 @@ void ApplyMasterSwitches() {
     return;
   }
   rex::cvar::SetFlagByName("kernel_critsec_pcr_owner", "false");
+  rex::cvar::SetFlagByName("banjo_wait_poll_timeout_yield_only", "false");
 #if REX_PLATFORM_SWITCH
   rex::cvar::SetFlagByName("thread_signal_skip_idle", "false");
 #endif
@@ -383,6 +389,7 @@ void LogEnhancements() {
       {"log_file_writer", EnhancementGroup::kCpu, REXCVAR_GET(log_file_writer)},
       {"banjo_cpu_guest_cas_no_barrier", EnhancementGroup::kCpu, REXCVAR_GET(banjo_cpu_guest_cas_no_barrier)},
       {"kernel_critsec_pcr_owner", EnhancementGroup::kCpu, SdkKeyOn("kernel_critsec_pcr_owner")},
+      {"banjo_wait_poll_timeout_yield_only", EnhancementGroup::kCpu, SdkKeyOn("banjo_wait_poll_timeout_yield_only")},
 #if REX_PLATFORM_SWITCH
       {"thread_signal_skip_idle", EnhancementGroup::kCpu, SdkKeyOn("thread_signal_skip_idle")},
 #endif
@@ -423,6 +430,11 @@ void LogEnhancements() {
       {"banjo_hand_memset", EnhancementGroup::kCpu, REXCVAR_GET(banjo_hand_memset)},
       {"banjo_hand_constants", EnhancementGroup::kCpu, REXCVAR_GET(banjo_hand_constants)},
       {"banjo_hand_state_flush", EnhancementGroup::kCpu, REXCVAR_GET(banjo_hand_state_flush)},
+      {"banjo_hand_lzx_decode", EnhancementGroup::kCpu, REXCVAR_GET(banjo_hand_lzx_decode)},
+      {"banjo_hand_voice_filter", EnhancementGroup::kCpu, REXCVAR_GET(banjo_hand_voice_filter)},
+      {"banjo_hand_reverb", EnhancementGroup::kCpu, REXCVAR_GET(banjo_hand_reverb)},
+      {"banjo_hand_culling", EnhancementGroup::kCpu, REXCVAR_GET(banjo_hand_culling)},
+      {"banjo_hand_skinning", EnhancementGroup::kCpu, REXCVAR_GET(banjo_hand_skinning)},
       {"banjo_gpu_push_once", EnhancementGroup::kNonCpu, REXCVAR_GET(banjo_gpu_push_once)},
       {"banjo_gpu_pass_narrow_end", EnhancementGroup::kNonCpu, REXCVAR_GET(banjo_gpu_pass_narrow_end)},
       {"banjo_gpu_blend_skip", EnhancementGroup::kNonCpu, REXCVAR_GET(banjo_gpu_blend_skip)},

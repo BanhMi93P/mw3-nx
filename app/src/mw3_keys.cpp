@@ -30,8 +30,42 @@ REXCVAR_DEFINE_STRING(frame_cap, "Off", "MW3/Performance",
                       "Frame rate cap: Off (uncapped) or a target FPS number (e.g. 40, 60)")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
+REXCVAR_DEFINE_STRING(mw3_vsync_mode, "Off", "MW3/Graphics",
+                      "VSync / frame pacing mode: Off, 30, 40, or 60");
+
 static std::atomic<int> g_frame_cap_live{-1};
+static std::atomic<int> g_vsync_mode_live{-1};
+
+static int ParseFpsString(const std::string &v) {
+  if (v.empty() || v == "Off")
+    return 0;
+  const int n = std::atoi(v.c_str());
+  return (n == 30 || n == 40 || n == 60) ? n : 0;
+}
+
+int Mw3VsyncTargetFps() {
+  const int live = g_vsync_mode_live.load(std::memory_order_relaxed);
+  if (live >= 0)
+    return live;
+  return ParseFpsString(REXCVAR_GET(mw3_vsync_mode));
+}
+
 void BlurSetFrameCapLive(int fps) { g_frame_cap_live.store(fps < 0 ? 0 : fps, std::memory_order_relaxed); }
+
+void Mw3ApplyVsyncModeLive(int fps) {
+  const int mode = (fps == 30 || fps == 40 || fps == 60) ? fps : 0;
+  g_vsync_mode_live.store(mode, std::memory_order_relaxed);
+  rex::cvar::SetFlagByName("renut_vsync", mode > 0 ? "true" : "false");
+  if (mode == 40) {
+    BlurSetFrameCapLive(40);
+  } else if (mode == 30 || mode == 60) {
+    BlurSetFrameCapLive(0);
+  } else {
+    const std::string &cap = REXCVAR_GET(frame_cap);
+    BlurSetFrameCapLive(cap.empty() || cap == "Off" ? 0 : std::atoi(cap.c_str()));
+  }
+}
+
 int BlurFrameCapNow() {
   const int live = g_frame_cap_live.load(std::memory_order_relaxed);
   if (live >= 0)
@@ -43,6 +77,9 @@ int BlurFrameCapNow() {
 void renutFrameLimit() {
   using clock = std::chrono::steady_clock;
   static const int configured = [] {
+    const int vsync_fps = Mw3VsyncTargetFps();
+    if (vsync_fps == 40)
+      return 40;
     const std::string &v = REXCVAR_GET(frame_cap);
     return v.empty() || v == "Off" ? 0 : std::atoi(v.c_str());
   }();

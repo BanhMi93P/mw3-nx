@@ -1529,4 +1529,5 @@ namespace plume {
     // preciseStencilWrite dropped (the old rule marked them), since the start.
     extern std::atomic<uint64_t> g_deko3dPreciseStencilSaved;
     inline const Deko3DOptions &Deko3DGetOptions() { return g_deko3dOptions; }
+    void Deko3DSetSwapIntervalLive(RenderSwapChain *swapChain, uint32_t interval);
 };

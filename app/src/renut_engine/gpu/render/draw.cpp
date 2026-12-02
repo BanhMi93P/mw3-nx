@@ -77,6 +77,7 @@ extern "C" char *fake_heap_end;  // libnx: the end of the malloc heap
 #include <plume_deko3d.h>  // banjo-nx (2026-10-17): Deko3DBindMemExport
 #endif
 #include "renut_engine/gpu/banjo_renut_record.h"  // banjo-nx (package 28b)
+#include "mw3_lod_opt.h"
 #include <rex/cvar.h>
 // sasrt-nx (2026-11-08): renut-ultimate's keys this file reads (defined in gpu/ultimate.cpp).
 REXCVAR_DECLARE(bool, sasrt_renut_texture_memo_fetch_only);
@@ -343,6 +344,11 @@ REXCVAR_DEFINE_BOOL(banjo_renut_fast_draw, true, "Banjo/Enhancements",
                     "the render thread's epochs say changed (FastDrawLocked); new targets, declarations, the "
                     "predication, Draw*UP, points, tessellation, memexport, the fur, the composite and range geometry "
                     "keep DrawStateLocked. A/B target 25. Off: DrawStateLocked for every draw")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(banjo_renut_same_state_draw, true, "Banjo/Enhancements",
+                    "FastDrawLocked consecutive same-state fast path: skips render-state hashing, pipeline lookup, "
+                    "target/viewport/clip re-validation, and depth bias/blend constant checks when consecutive "
+                    "draws only update vertex/index buffers or shader constants")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 // culdcept-nx (2026-11-19): see FastForceFields.
 REXCVAR_DEFINE_STRING(banjo_renut_diag_fast_force, "", "Banjo/Renut",
@@ -830,6 +836,9 @@ struct Bound {
   // banjo-nx (2026-10-27, render thread night): the pushed uniform buffers bound at bindings 0-2 by FastDrawLocked and
   // nothing bound there since (BindConstantSet and a layout bind clear it; a new list resets the whole struct).
   bool pushed_ubos = false;
+  const plume::RenderBuffer *memexport_bound = nullptr;
+  bool sample_mask_set = false;
+  uint32_t sample_mask = 0xFFFFFFFFu;
 };
 Bound g_bound;
 
@@ -1043,11 +1052,25 @@ struct StreamKey {
 };
 struct StreamKeyHash {
   size_t operator()(const StreamKey &k) const {
+#if defined(__aarch64__) && defined(__ARM_FEATURE_CRC32)
+    const uint64_t w0 = uint64_t(reinterpret_cast<uintptr_t>(k.guest));
+    const uint64_t w1 = k.layout_hash;
+    const uint64_t w2 = (uint64_t(k.stream) << 48) | (uint64_t(k.endian) << 40) | k.stride;
+    const uint64_t w3 = uint64_t(k.count);
+    uint32_t c0 = __builtin_aarch64_crc32cx(0x9E3779B9u, w0);
+    uint32_t c1 = __builtin_aarch64_crc32cx(0x85EBCA77u, w1);
+    c0 = __builtin_aarch64_crc32cx(c0, w2);
+    c1 = __builtin_aarch64_crc32cx(c1, w3);
+    c0 = __builtin_aarch64_crc32cx(c0, w1 ^ w3);
+    c1 = __builtin_aarch64_crc32cx(c1, w0 ^ w2);
+    return size_t((uint64_t(c1) << 32) | uint64_t(c0));
+#else
     uint64_t h = uint64_t(reinterpret_cast<uintptr_t>(k.guest)) * 0x9E3779B97F4A7C15ull;
     h ^= k.layout_hash + 0x632BE59BD9B4E019ull + (h << 6) + (h >> 2);
     h ^= (uint64_t(k.stream) << 48 | uint64_t(k.endian) << 40 | k.stride) + (h << 6) + (h >> 2);
     h ^= uint64_t(k.count) * 0xFF51AFD7ED558CCDull + (h << 6) + (h >> 2);
     return size_t(h);
+#endif
   }
 };
 
@@ -8510,6 +8533,22 @@ void ForgetSpecKeepLocked() { g_spec_keep.valid = false; }
   return s;
 }
 
+namespace mw3_prepass_detail {
+
+[[gnu::always_inline]] inline u32 EffectiveDepthControl(const d3d::Device &dev, const Targets &t,
+                                                        bool skip_prepass) noexcept {
+  const u32 dc = u32(dev.m_ControlPacket.DepthControl);
+  if (skip_prepass && dc == 0x000000E2u && (u32(dev.m_ValuesPacket.ColorMask) & 0xFu) == 0xFu &&
+      (u32(dev.m_ControlPacket.BlendControl0) & 0x1FFF1FFFu) == 0x00010001u &&
+      t.color_count >= 1 && t.depth != nullptr && t.width > t.height &&
+      t.width <= 1280u && t.height <= 720u) {
+    return 0x000000E6u;
+  }
+  return dc;
+}
+
+}  // namespace mw3_prepass_detail
+
 PipelineKey MakeKey(const GuestDevice &device, const ShaderRecord *vs, const ShaderRecord *ps,
                     const VertexDeclarationRecord *declaration, const Targets &t, u32 primitive,
                     bool per_instance, const u32 *booleans, u32 alpha_test_func, const FetchSpec &fetch_spec) {
@@ -8558,7 +8597,8 @@ PipelineKey MakeKey(const GuestDevice &device, const ShaderRecord *vs, const Sha
   key.blend_control[3] = cp.BlendControl3;
   key.color_mask = u32(dev.m_ValuesPacket.ColorMask) & 0xFFFF;
   const bool depth_words = t.depth || t.depth_dropped;  // banjo-nx (2026-10-21, Targets::depth_dropped)
-  key.depth_control = depth_words ? u32(cp.DepthControl) : 0;
+  key.depth_control =
+      depth_words ? mw3_prepass_detail::EffectiveDepthControl(dev, t, mw3::lod::SkipDepthPrepassOn()) : 0;
   key.stencil_ref_mask = depth_words ? u32(dev.m_ValuesPacket.StencilRefMask) & 0xFFFFFF : 0;
   key.stencil_ref_mask_bf = depth_words ? u32(dev.m_ValuesPacket.StencilRefMaskBF) & 0xFFFFFF : 0;
   key.mode_control = u32(cp.ModeControl) & 0x7;
@@ -8766,6 +8806,7 @@ uint64_t g_export_granules[kExportGranules / 64];
 // a range whose words' summary bits are clear touches none, without reading the 1 KB bitmap (its loads were about 0.8 %
 // of the render thread in the c4 console run). Kept with the bitmap by the two functions below.
 uint64_t g_export_summary = 0;
+u32 g_export_phys_min = UINT32_MAX, g_export_phys_max = 0;
 // banjo-nx (2026-10-23, batch 5): raised at every change of the pending exports (both places go through the two
 // functions below), so a texture's answer in DrawNeedsExportFlush can be kept while it stays the same.
 uint64_t g_export_generation = 1;
@@ -8774,9 +8815,12 @@ void MarkExportGranules(u32 base, u32 size) {
   ++g_export_generation;
   if (!size)
     return;
-  const u32 first = (base & 0x1FFFFFFFu) >> kExportGranuleShift;
-  const u32 last = std::min((((base & 0x1FFFFFFFu) + size - 1) >> kExportGranuleShift),
-                            kExportGranules - 1);
+  const u32 phys_first = base & 0x1FFFFFFFu;
+  const u32 phys_last = u32(std::min<uint64_t>(uint64_t(phys_first) + size - 1, 0x1FFFFFFFu));
+  g_export_phys_min = std::min(g_export_phys_min, phys_first);
+  g_export_phys_max = std::max(g_export_phys_max, phys_last);
+  const u32 first = phys_first >> kExportGranuleShift;
+  const u32 last = std::min(phys_last >> kExportGranuleShift, kExportGranules - 1);
   for (u32 g = first; g <= last; ++g)
     g_export_granules[g / 64] |= uint64_t(1) << (g % 64);
   for (u32 w = first / 128; w <= last / 128; ++w)
@@ -8791,6 +8835,8 @@ void RebuildExportGranules() {
   ++g_export_generation;
   std::memset(g_export_granules, 0, sizeof(g_export_granules));
   g_export_summary = 0;
+  g_export_phys_min = UINT32_MAX;
+  g_export_phys_max = 0;
   for (const SlotExports &slot : g_exports) {
     for (const PendingExport &p : slot.pending)
       MarkExportGranules(p.base, p.size);
@@ -8800,9 +8846,14 @@ void RebuildExportGranules() {
 // A word of the bitmap at a time: the bits of the first and last words that
 // are in the range, the words between whole.
 bool ExportGranulesTouched(u32 base, u32 size) {
-  const u32 first = (base & 0x1FFFFFFFu) >> kExportGranuleShift;
-  const u32 last = std::min((((base & 0x1FFFFFFFu) + size - 1) >> kExportGranuleShift),
-                            kExportGranules - 1);
+  if (!g_export_summary || !size)
+    return false;
+  const u32 phys_first = base & 0x1FFFFFFFu;
+  const u32 phys_last = u32(std::min<uint64_t>(uint64_t(phys_first) + size - 1, 0x1FFFFFFFu));
+  if (phys_last < g_export_phys_min || phys_first > g_export_phys_max)
+    return false;
+  const u32 first = std::max(phys_first, g_export_phys_min) >> kExportGranuleShift;
+  const u32 last = std::min(std::min(phys_last, g_export_phys_max) >> kExportGranuleShift, kExportGranules - 1);
   if (last < first)
     return false;
   // The summary's bits of the range's 8 MB pieces (bits first/128 to last/128).
@@ -11184,6 +11235,7 @@ struct FastState {
   // again; a number raised at every change before (A/B 28): the city's draws go back and forth between a few states,
   // and 32 % of the fast draws made their key again (about 1,300 MakeKey and pipeline map lookups a frame).
   bool rs_valid = false;
+  bool clip_valid = false;
   u32 rs[20] = {};
   uint64_t rs_epoch = 1;
   // banjo-nx (2026-10-27, render thread night, A/B 36): the fetch data the draw before bound (UploadVertexFetchData's
@@ -11354,7 +11406,7 @@ static_assert(offsetof(FastPipeline, hot) == 64, "FastPipeline: line 0 the check
 // banjo-nx (2026-10-28, per-draw night): 4,096 (1,024 kept evicting a city frame's ~3,200 pipelines: 7.5 % of the fast
 // draws made their key again in d4; 1.3 MB, kept at that for the heap's sake).
 // Round 7 (OPT-R7-2): 16,384 pipeline entries (eliminates 17,049-23,535/10s pipeline cache hash conflicts).
-constexpr u32 kFastPipelines = 16384;
+constexpr u32 kFastPipelines = 32768;
 FastPipeline g_fast_pipelines[kFastPipelines];
 inline uint64_t FastPipelineSpecHash(u32 plain_fetches, u32 clip_bit, const u32 sasrt_words[20],
                                      const u32 fetch_types[4], u32 fetch_kind) {
@@ -11376,8 +11428,13 @@ inline u32 FastPipelineIndex(uint64_t rs_epoch, const ShaderCacheEntry *vs, cons
   uint64_t h = rs_epoch * 0x9E3779B97F4A7C15ull;
   h ^= (uint64_t(reinterpret_cast<uintptr_t>(vs)) >> 4) * 0xFF51AFD7ED558CCDull;
   h ^= (uint64_t(reinterpret_cast<uintptr_t>(ps)) >> 4) * 0xC4CEB9FE1A85EC53ull;
-  h ^= layout_hash + misc + spec_hash;
-  return u32(h ^ (h >> 29)) & (kFastPipelines - 1);
+  h ^= (layout_hash + (uint64_t(misc) << 32)) * 0x9E3779B97F4A7C15ull;
+  h ^= spec_hash * 0xBF58476D1CE4E5B9ull;
+  h ^= h >> 30;
+  h *= 0xBF58476D1CE4E5B9ull;
+  h ^= h >> 27;
+  h *= 0x94D049BB133111EBull;
+  return u32(h ^ (h >> 31)) & (kFastPipelines - 1);
 }
 // banjo-nx (2026-10-27, banjo_renut_diag_draw_kinds): the last draw's kind, fields and path, set by FastDrawLocked and
 // StoreFastStateLocked for NoteDrawKind.
@@ -11740,6 +11797,10 @@ void SetSampleMaskLocked(plume::RenderCommandList *cmd, const GuestDevice &devic
     if (mask == all)
       mask = 0xFFFFu;
   }
+  if (g_bound.sample_mask_set && g_bound.sample_mask == mask)
+    return;
+  g_bound.sample_mask_set = true;
+  g_bound.sample_mask = mask;
   banjo::renut_gpu::record::SetSampleMask(cmd, mask);
 #else
   (void)cmd;
@@ -11753,12 +11814,13 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
   // It keeps what the persistent shared constants, the pushed constants and the chain's hints make possible.
   // banjo-nx (round 4, ARM): the switches read once, one guard a draw.
   struct Config {
-    bool on, draw_log, census, verify;
+    bool on, same_state_draw, draw_log, census, verify;
   };
   static const Config cfg = [] {
     Config c;
     c.on = REXCVAR_GET(banjo_renut_fast_draw) && REXCVAR_GET(banjo_renut_persistent_shared) &&
            REXCVAR_GET(banjo_renut_fetch_data_unread) && REXCVAR_GET(banjo_renut_chain_reuse);
+    c.same_state_draw = REXCVAR_GET(banjo_renut_same_state_draw);
     c.draw_log = !REXCVAR_GET(banjo_renut_lean_diagnostics) || REXCVAR_GET(banjo_renut_diag_draw_log_s) > 0;
     c.census = REXCVAR_GET(banjo_renut_diag_fast_census) || UnleashedCensusOn();
     c.verify = REXCVAR_GET(banjo_renut_fast_draw_verify);
@@ -12006,22 +12068,98 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
     if (HostSurface *color = DepthRestoreSourceLocked(targets.depth))
       RestoreDepthFromColorLocked(targets.depth, color);
   }
-  HandOverBeforeDrawLocked(targets, u32(device.dev().m_ControlPacket.DepthControl),
-                           u32(device.dev().m_ValuesPacket.StencilRefMask));
+  HandOverBeforeDrawLocked(
+      targets,
+      mw3_prepass_detail::EffectiveDepthControl(device.dev(), targets, mw3::lod::SkipDepthPrepassOn()),
+      u32(device.dev().m_ValuesPacket.StencilRefMask));
   // banjo-nx (2026-10-28, cache-miss audit 2): the targets' write counters the draw bumps at its end (a miss there).
   for (u32 i = 0; i < targets.color_count; ++i)
     __builtin_prefetch(&targets.colors[i]->writes);
   if (targets.depth)
     __builtin_prefetch(&targets.depth->writes);
 
-  // The depth-only answer (DrawsWithoutPixelShader reads the shader, the targets and the colour mask and control).
+  const d3d::Device &dev = device.dev();
+#if defined(PLUME_DEKO3D)
+  if (!banjo::renut_gpu::PushConstantsOn() || !EnsurePushedBuffers())
+    return FastMiss(kFastPushed);
+#else
+  return FastMiss(kFastPushed);
+#endif
   bool depth_only = f.depth_only;
+  ShaderRecord *ps = depth_only ? nullptr : device_ps;
+  plume::RenderShader *draw_host_ps = depth_only ? nullptr : host_ps;
+  u32 texture_mask = f.draw_texture_mask;
+  u32 alpha_test_func = f.alpha_test_func;
+  bool key_inputs = false;
+  bool viewport_inputs = false;
+  bool export_streams = false;
+  static GpuStreams export_gpu_streams;
+  const bool exports_pending = AnyPendingExports();
+  const bool export_generation_same = f.export_generation == g_export_generation;
+  plume::RenderCommandList *const cmd = s.command_list;
+  SharedConstants &sc = DrawSharedLocked();
+
+  const u32 tex_slots_fast = texture_mask & ((1u << d3d::kTextureFetchSlots) - 1u);
+  const bool same_state_tex_ok =
+      f.textures_valid && f.texture_frame == TextureFrameLocked() && f.texture_epoch == g_texture_epoch &&
+      f.depth_epoch == g_depth_epoch && (texture_mask >> d3d::kTextureFetchSlots) == 0 &&
+      (tex_slots_fast == 0 ||
+       (memo_on_objects(g_draw_resources) && (g_draw_resources->mask & tex_slots_fast) == tex_slots_fast &&
+        [&]() {
+          for (u32 bits = tex_slots_fast; bits; bits &= bits - 1) {
+            const u32 r = u32(std::countr_zero(bits));
+            if (!f.texture_obj[r] || f.texture_obj[r] != g_draw_resources->slot[r])
+              return false;
+          }
+          return true;
+        }()));
+  const u32 fast_dc_ss = f.kp_hot.depth_control;
+  const bool fast_dw_ss = ((fast_dc_ss & 2) && (fast_dc_ss & 4)) ||
+                          ((fast_dc_ss & 1) && ((f.kp_hot.stencil_ref_mask >> 16) & 0xFF) != 0);
+  const u32 ss_misc = call.primitive | u32(geometry.per_instance) << 8 | alpha_test_func << 9 | u32(ab) << 16 |
+                      (u32(mw3::lod::SkipDepthPrepassOn()) << 31);
+  const bool same_decl =
+      !(fields & kFieldDecl) ||
+      (declaration == f.declaration && shader_strides == f.shader_strides &&
+       declaration_from_va == f.declaration_from_va);
+  const bool same_vfetch =
+      !(fields & kFieldVertexFetch) ||
+      (!exports_pending && !DrawSummaryOf(*vs).bound_fetches &&
+       !(vs->entry && vs->entry->vertexFetchMemoryMask) &&
+       !(device_ps && device_ps->entry && device_ps->entry->vertexFetchMemoryMask));
+  const bool same_state =
+      cfg.same_state_draw && !verify && ab == 0 && !shaders_changed && !targets_changed &&
+      same_decl && same_vfetch &&
+      !(fields & (kFieldBools | kFieldDest | kFieldViewPackets | kField29C0 | kFieldPredication |
+                  kFieldMisc | kFieldFetch | kFieldTexWords)) &&
+      !point && !g_draw_sc_track.skin && !g_draw_sc_track.point && !g_draw_sc_track.memexport &&
+      f.clip_valid && same_state_tex_ok && f.layout_epoch == g_layout_epoch &&
+      !f.fx_float_sampled && !f.fx_words_viewed &&
+      f.pipeline && f.kp && f.shaders_fast && f.key_misc == ss_misc &&
+      !f.blend_used && !f.kp_hot.point_sprite &&
+      f.viewport_tiles == g_tiles.size() && f.viewport_predication == g_replay_predication &&
+      (targets.color_count || !SasrtExpShadowNofill()) && !EdramCarryOn() &&
+      !(vs->entry && vs->entry->memExportConstants[0]) && !g_spec_lines_seen &&
+      f.prebuild_epoch == PrebuildEpochLocked() && f.bind_layout_epoch == g_layout_epoch &&
+      f.framebuffer_epoch == FramebufferEpochLocked() && f.sasrt_write_seq == g_surface_write_seq &&
+      g_bound.layout && g_bound.pipeline == f.pipeline && g_bound.framebuffer &&
+      g_bound.framebuffer == f.bound_framebuffer && g_bound.pushed_ubos && g_bound.shared_words_set &&
+      g_bound.viewport_set && targets.color_count <= g_bound.viewport_count &&
+      !(targets.depth && targets.depth->handed && (fast_dw_ss || !banjo::renut_gpu::DepthHandOverReadOnlyOn())) &&
+      !(fast_dw_ss && targets.depth && targets.depth->layout != plume::RenderTextureLayout::DEPTH_WRITE) &&
+      !gpu_profile::Timed() && !SasrtProfileVsOn() &&
+      (!exports_pending ||
+       (!call.up_vertices && export_generation_same && f.export_fetch_ok && f.export_textures_ok &&
+        f.export_streams_ok && !(fields & kFieldStreams) && (!call.indexed || (f.export_index_ok && !(fields & kFieldIndex)))));
+
+  if (!same_state) {
+  // The depth-only answer (DrawsWithoutPixelShader reads the shader, the targets and the colour mask and control).
   if ((entries_changed || (fields & kFieldViewPackets) || targets_changed) && pk_targets)
     depth_only = pk->depth_only;  // banjo-nx (2026-10-28, host packets): the same shader, targets and state
   else if (entries_changed || (fields & kFieldViewPackets) || targets_changed)
     depth_only = device_ps && DrawsWithoutPixelShader(device, targets, *device_ps);
-  ShaderRecord *ps = depth_only ? nullptr : device_ps;
-  plume::RenderShader *draw_host_ps = depth_only ? nullptr : host_ps;
+  ps = depth_only ? nullptr : device_ps;
+  draw_host_ps = depth_only ? nullptr : host_ps;
   {
     static const bool shadow_census = REXCVAR_GET(banjo_renut_diag_shadow_census);  // banjo-nx (2026-10-27)
     if (shadow_census && (depth_only || !device_ps) && targets.depth) [[unlikely]]
@@ -12029,7 +12167,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
   }
   // Round 4: the shaders' masks read only when the shaders or the depth-only answer changed.
   // banjo-nx (2026-10-28, host packets): the packet's mask when its depth-only answer is this one (the same entries).
-  const u32 texture_mask =
+  texture_mask =
       !(entries_changed || depth_only != f.depth_only) ? f.draw_texture_mask
       : pk && depth_only == pk->depth_only
           ? pk->texture_mask
@@ -12052,11 +12190,8 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
                                !f.textures_valid || f.texture_mask != texture_mask ||
                                f.texture_frame != TextureFrameLocked() || f.texture_epoch != g_texture_epoch ||
                                f.depth_epoch != g_depth_epoch;
-  const d3d::Device &dev = device.dev();
-  const bool exports_pending = AnyPendingExports();
   // Round 4: which kinds of read the export test looks at again (each kind's answer kept by the export generation
   // while its inputs are the same).
-  const bool export_generation_same = f.export_generation == g_export_generation;
   const bool check_streams = exports_pending && (!export_generation_same || !f.export_streams_ok || entries_changed ||
                                                  declaration != f.declaration ||
                                                  (fields & (kFieldFetch | kFieldVertexFetch | kFieldStreams | kFieldDecl)));
@@ -12098,17 +12233,17 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
         __builtin_prefetch(&header->Format);
     }
   }
-  // banjo-nx (round 4, ARM): the pipeline cache's entry this draw most likely reads (its tag with the draw before's
-  // alpha test and render-state epoch), fetched now.
+  // banjo-nx (round 4, ARM): the pipeline cache's 4-way set this draw most likely reads, fetched now.
   if ((entries_changed || (fields & (kFieldBools | kFieldDest | kFieldViewPackets | kFieldDecl)) || targets_changed) &&
       ab != 178) {
     const ShaderCacheEntry *const guess_ps = depth_only ? nullptr : (device_ps ? device_ps->entry : nullptr);
     const u32 guess_misc = call.primitive | u32(geometry.per_instance) << 8 | f.alpha_test_func << 9 |
                            u32(ab) << 16;
-    const FastPipeline &c = g_fast_pipelines[FastPipelineIndex(f.rs_epoch, vs->entry, guess_ps,
-                                                               declaration->layout_hash, guess_misc, f.key_spec_hash)];
-    __builtin_prefetch(&c);
-    __builtin_prefetch(reinterpret_cast<const char *>(&c) + 64);
+    const u32 guess_idx = FastPipelineIndex(f.rs_epoch, vs->entry, guess_ps, declaration->layout_hash, guess_misc,
+                                            f.key_spec_hash);
+    const char *base_p = reinterpret_cast<const char *>(&g_fast_pipelines[guess_idx & ~7u]);
+    for (u32 w = 0; w < 8; ++w)
+      __builtin_prefetch(base_p + sizeof(FastPipeline) * w);
   }
   // Pending memexport results: the draw may read none of their windows (DrawNeedsExportFlush's "none, and no read met
   // a window"), each kind of read kept while its inputs and the pending exports are the same (round 4).
@@ -12118,7 +12253,6 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
   // has them converted here as DrawStateLocked does (ConvertExportedStreamsLocked before the streams are bound); not for
   // whole-buffer geometry (WholeGeometryLocked took copies: the full path does not convert those either). Fetch, index
   // and texture reads go the full way as before.
-  bool export_streams = false;
   if (check_streams || check_fetch || check_index || check_textures) {
     if (!sasrt::gpu_round::On(sasrt::gpu_round::kRt4ExportReadsFast)) {
       if (FastExportReads(device, call, *vs, *declaration, fetches, texture_mask, check_streams, check_fetch,
@@ -12137,31 +12271,16 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
       }
     }
   }
-#if defined(PLUME_DEKO3D)
-  if (!banjo::renut_gpu::PushConstantsOn() || !EnsurePushedBuffers())
-    return FastMiss(kFastPushed);
-#else
-  return FastMiss(kFastPushed);
-#endif
   // sasrt-nx (2026-11-20, sasrt_rt4_export_reads_fast): the export windows' streams converted (their compute work and
   // barriers recorded now; the bound pipeline and framebuffer are forgotten by it, so the binds below are made again).
   // banjo-nx (2026-11-21, its lean batch): one render-thread object, set only for a draw with export streams (a
   // GpuStreams a draw was ~320 bytes zeroed at every fast draw).
-  static GpuStreams export_gpu_streams;
   if (export_streams) {
     export_gpu_streams = GpuStreams{};
     if (!ConvertExportedStreamsLocked(s, device, call, *vs, shader_strides, *declaration, geometry, export_gpu_streams))
       return FastMiss(kFastExportRead);
     sasrt::gpu_round::Count(sasrt::gpu_round::kRt4ExportReadsFast);
   }
-  // From here the draw is the fast path's: the state below is this draw's.
-  ++g_trace_draws;
-  if (::renut::gpu::host_batch::CensusOn()) {  // blur-nx (2026-11-18, the census's #19): the draws with no field changed
-    ::renut::gpu::host_batch::Add(::renut::gpu::host_batch::kFastDraws);
-    if (!fields)
-      ::renut::gpu::host_batch::Add(::renut::gpu::host_batch::kFastDrawsNoFields);
-  }
-  SharedConstants &sc = DrawSharedLocked();
   // What the draw before left for its next draw to put back (DrawStateLocked's own steps): the skin mode, the point
   // sprite state, the memexport windows.
   if (g_draw_sc_track.skin) {
@@ -12179,7 +12298,10 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
     SetShared(sc, sc.point_state, kZero4);
     g_draw_sc_track.point = false;
   }
-  SetUserClipPlane(sc, device.dev(), vs->hash);  // rr6-nx / vivapinata-nx: plane 0 or zeros, every draw
+  if (verify || !f.clip_valid || shaders_changed || (fields & (kFieldBools | kFieldViewPackets))) {
+    SetUserClipPlane(sc, device.dev(), vs->hash);  // rr6-nx / vivapinata-nx: plane 0 or zeros, on change
+    f.clip_valid = true;
+  }
   if (g_draw_sc_track.memexport) {
     std::memset(sc.memexport_streams, 0, sizeof(sc.memexport_streams));
     MarkShared(sc, sc.memexport_streams, sizeof(sc.memexport_streams));
@@ -12313,7 +12435,6 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
   }
 
   // The bools and the alpha test (the alpha-to-mask test depends on the pixel shader drawn and the first target).
-  u32 alpha_test_func = f.alpha_test_func;
   if (((fields & (kFieldBools | kFieldViewPackets)) || entries_changed || depth_only != f.depth_only ||
        targets_changed) &&
       pk_targets && !verify) {
@@ -12356,9 +12477,9 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
   }
 
   // The viewport.
-  const bool viewport_inputs = (fields & (kFieldViewPackets | kField29C0 | kFieldPredication)) ||
-                               f.viewport_tiles != g_tiles.size() ||
-                               f.viewport_predication != g_replay_predication || targets_changed;
+  viewport_inputs = (fields & (kFieldViewPackets | kField29C0 | kFieldPredication)) ||
+                    f.viewport_tiles != g_tiles.size() ||
+                    f.viewport_predication != g_replay_predication || targets_changed;
   if (viewport_inputs || verify) {
     // banjo-nx (2026-10-28, host packets): the packet's, for the same state, targets, tiles and predication.
     const bool from_packet = pk_targets && !verify && pk->viewport_tiles == u32(g_tiles.size()) &&
@@ -12382,6 +12503,15 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
       SetShared(sc, sc.resolution_scale, targets.scale.Factor());
       SetShared(sc, sc.pad_1352[1], std::bit_cast<float>(InternalHeightsWord()));
     }
+  }
+  }  // !same_state
+
+  // From here the draw is the fast path's: the state below is this draw's.
+  ++g_trace_draws;
+  if (::renut::gpu::host_batch::CensusOn()) {  // blur-nx (2026-11-18, the census's #19): the draws with no field changed
+    ::renut::gpu::host_batch::Add(::renut::gpu::host_batch::kFastDraws);
+    if (!fields)
+      ::renut::gpu::host_batch::Add(::renut::gpu::host_batch::kFastDrawsNoFields);
   }
 
   // What depends on the call: the geometry's vertex index offset, the bound fetches and the fetch data.
@@ -12417,7 +12547,6 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
   for (u32 bits = g_draw_sc_track.fetch_slots & ~fetch_mask; bits; bits &= bits - 1)
     SetShared(sc, sc.vertex_fetch_slots[64 + std::countr_zero(bits)], 0u);
   g_draw_sc_track.fetch_slots = fetch_mask;
-  plume::RenderCommandList *cmd = s.command_list;
   const bool keep_fetch = f.fetch_kept && fetch_mask && fetch_mask == f.fetch_kept_mask && !entries_changed &&
                           !(fields & (kFieldFetch | kFieldVertexFetch | kFieldStreams | kFieldDecl)) &&
                           !call.up_vertices &&
@@ -12494,7 +12623,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
     }
   }
   const FloatConstants vs_constants = DrawFloatConstants(device_state, replay, false);
-  const FloatConstants ps_constants = DrawFloatConstants(device_state, replay, true);
+  const FloatConstants ps_constants = (ps || ab == 31) ? DrawFloatConstants(device_state, replay, true) : FloatConstants{};
 #if defined(PLUME_DEKO3D)
   g_diag_draw_no_ps = !ps;  // banjo-nx (2026-10-28, diagnostic)
   PushFloatConstants(cmd, vs_constants, vs_used, g_bound.pushed_vs, vs->entry, g_pushed_buffers.address,
@@ -12519,13 +12648,16 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
     memexport_address = memexport->getDeviceAddress();
   }
   SetShared(sc, sc.memexport_address, memexport_address);
-  banjo::renut_gpu::record::BindMemExport(cmd, memexport);
+  if (g_bound.memexport_bound != memexport) {
+    banjo::renut_gpu::record::BindMemExport(cmd, memexport);
+    g_bound.memexport_bound = memexport;
+  }
   PushSharedConstants(cmd, sc);
   banjo::renut_gpu::CountSharedConstants(false);
 #endif
 
-  // The pipeline key and the pipeline: the draw before's when nothing MakeKey reads changed; else from the pipeline
-  // cache (FastPipeline) by the render state's epoch and the rest of the key's inputs; else made and looked up.
+  // The pipeline key and the pipeline: skipped altogether when consecutive same-state draw fast path holds.
+  if (!same_state) {
   const int ab_off = ab;
   bool rs_new = targets_changed;  // the key reads the targets' formats and samples
   if ((fields & (kFieldBools | kFieldDest | kFieldViewPackets)) || !f.rs_valid) {
@@ -12548,7 +12680,8 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
                  : pk_targets && SameBytes<80>(f.rs, pk->rs) ? pk->rs_epoch
                                                                   : RenderStateIdLocked(f.rs, targets);
   const uint64_t prebuild_epoch = PrebuildEpochLocked();
-  const u32 misc = call.primitive | u32(geometry.per_instance) << 8 | alpha_test_func << 9 | u32(ab_off) << 16;
+  const u32 misc = call.primitive | u32(geometry.per_instance) << 8 | alpha_test_func << 9 | u32(ab_off) << 16 |
+                   (u32(mw3::lod::SkipDepthPrepassOn()) << 31);
   const ShaderCacheEntry *const ps_entry = ps ? ps->entry : nullptr;
   // banjo-nx (2026-11-21, A/B 172): the spec answers kept (SpecKeep) or made.
   SpecKeep &sk = g_spec_keep;
@@ -12610,7 +12743,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
   const u32 plain_fetches = sk.plain;  // sasrt-nx (2026-11-08); vivapinata-nx: vs (kept or made above)
   const u32 clip_bit = sk.clip;  // sasrt-nx (2026-11-08, sasrt_gpu_clip_spec)
   const SasrtSpecWords &spec_words = sk.words;  // sasrt-nx (third round)
-  const bool key_inputs = f.key_rs_epoch != f.rs_epoch || !f.pipeline || !f.kp || depth_only != f.depth_only ||
+  const bool key_inputs_local = f.key_rs_epoch != f.rs_epoch || !f.pipeline || !f.kp || depth_only != f.depth_only ||
                           !SameBytes<sizeof(spec_words.w)>(f.kp->sasrt_words, spec_words.w) ||  // sasrt-nx; inline
                           misc != f.key_misc || f.prebuild_epoch != prebuild_epoch ||
                           f.kp->fetch_pad != (f.kp->pixel_shader ? plain_fetches : 0u) ||
@@ -12619,6 +12752,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
                            (vs->entry != f.kp->vertex_shader || ps_entry != f.kp->pixel_shader ||
                             declaration->layout_hash != f.kp->layout_hash || ab_off == 41)) ||  // A/B 41: as before
                           FetchSpecDiffers(*f.kp, fetch_spec);  // banjo_gpu_fetch_spec; vivapinata-nx (2026-11-12): every draw
+  key_inputs = key_inputs_local;
   if (key_inputs) {
     // blur-nx (2026-11-18, the Renut host batch's #16, blur_renut_fast_pipeline_two_way / A/B 235): the entry and its
     // neighbour. An entry answers when it was made from this draw's inputs (same_inputs: all that MakeKey reads and the
@@ -12642,19 +12776,33 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
       return same_inputs(e) && (e.prebuild_epoch == prebuild_epoch || (!e.provisional && ab_off != 63)) &&
              e.generation == g_fast_pipeline_generation;
     };
+    const u32 set_base = fp_index & ~7u;
+    const u32 ways[8] = {fp_index,       fp_index ^ 1u, fp_index ^ 2u, fp_index ^ 3u,
+                         fp_index ^ 4u, fp_index ^ 5u, fp_index ^ 6u, fp_index ^ 7u};
     FastPipeline *cp = &g_fast_pipelines[fp_index];
     bool hit = answers(*cp);
     if (!hit && ::renut::gpu::host_batch::On(::renut::gpu::host_batch::kPipelineTwoWay)) {
-      FastPipeline &other = g_fast_pipelines[fp_index ^ 1u];
-      if (answers(other)) {
-        cp = &other;
-        hit = true;
-      } else if (!same_inputs(*cp) &&
-                 (same_inputs(other) || !other.pipeline ||
-                  (cp->pipeline && uint8_t(g_fast_pipeline_stamp - other.stamp) > uint8_t(g_fast_pipeline_stamp - cp->stamp)))) {
-        cp = &other;
+      FastPipeline *victim = same_inputs(*cp) || !cp->pipeline ? cp : nullptr;
+      if (!victim)
+        victim = cp;
+      for (u32 w = 1; w < 8; ++w) {
+        FastPipeline &cand = g_fast_pipelines[ways[w]];
+        if (answers(cand)) {
+          cp = &cand;
+          hit = true;
+          break;
+        }
+        if (!same_inputs(*victim) &&
+            (same_inputs(cand) || !cand.pipeline ||
+             (victim->pipeline &&
+              uint8_t(g_fast_pipeline_stamp - cand.stamp) > uint8_t(g_fast_pipeline_stamp - victim->stamp)))) {
+          victim = &cand;
+        }
       }
+      if (!hit)
+        cp = victim;
     }
+    (void)set_base;
     FastPipeline &c = *cp;
     c.stamp = ++g_fast_pipeline_stamp;
     if (hit) {
@@ -12764,7 +12912,9 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
   if (g_bound.pipeline != pipeline)
     plume::Deko3DPrefetchPipelineShaders(pipeline);  // banjo-nx (2026-10-27): while the viewport and layout go first
 #endif
-  SetViewport(cmd, f.viewport.viewport, f.viewport.scissor, targets.color_count);
+  if (!g_bound.viewport_set || viewport_inputs || targets_changed || targets.color_count > g_bound.viewport_count ||
+      (SasrtExpShadowNofill() && targets.color_count == 0))
+    SetViewport(cmd, f.viewport.viewport, f.viewport.scissor, targets.color_count);
   if (!g_bound.layout) {
     cmd->setGraphicsPipelineLayout(s.draw_layout.get());
     cmd->setGraphicsDescriptorSet(s.texture_set.get(), 0);
@@ -12823,6 +12973,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
     g_bound.shared_words_set = true;
   }
 #endif
+  }  // !same_state
   // banjo-nx (2026-11-21, its lean batch): sasrt_rt4_export_reads_fast's call apart, so the common call keeps the
   // constant empty streams (one call with the runtime value left LTO no specialised copy of BindStreams for the fast
   // path: one 14 KB copy at every draw).
@@ -13017,9 +13168,11 @@ void StoreFastStateLocked(const DrawCall &call, ShaderRecord *vs, ShaderRecord *
   f.kp_hot = KeyHot::Of(key);  // banjo-nx (2026-10-28)
   f.blend_used = true;
   f.rs_valid = false;  // taken again at the next fast draw (a new epoch, unless the words are the same)
+  f.clip_valid = true;
   f.key_rs_epoch = 0;  // the next fast draw takes its key from the cache or makes it
   f.key_misc = call.primitive | u32(per_instance) << 8 | alpha_test_func << 9 |
-               u32(banjo::renut_gpu::g_ab_off_plain) << 16;
+               u32(banjo::renut_gpu::g_ab_off_plain) << 16 |
+               (u32(mw3::lod::SkipDepthPrepassOn()) << 31);
   f.key_spec_hash = 0;
   f.pipeline = pipeline;
   f.pipeline_lookups = PipelineLookupsLocked();
@@ -13747,10 +13900,46 @@ bool SasrtCarryResolveContentLocked(HostTexture *from, HostTexture *to) {
   g_bound.viewport_set = false;
   return true;
 }
+[[gnu::noinline]] bool Mw3SkipSceneDepthPrepassLocked(const u8 *device_state) {
+  const GuestDevice device(device_state);
+  if (!device.valid())
+    return false;
+  const d3d::Device &dev = device.dev();
+  if ((u32(dev.m_ValuesPacket.ColorMask) & 0xFFFFu) != 0u)
+    return false;
+  if (u32(dev.m_ControlPacket.DepthControl) != 0x000000E6u)
+    return false;
+  if ((u32(dev.m_ControlPacket.BlendControl0) & 0x1FFF1FFFu) != 0x00010001u)
+    return false;
+  const u32 br = dev.m_WindowPacket.WindowScissorBR;
+  const u32 w = br & 0x7FFFu;
+  const u32 h = (br >> 16) & 0x7FFFu;
+  if (w <= h || w < 640u || w > 1280u || h < 360u || h > 720u)
+    return false;
+  const ShaderRecord *vs = FindShaderLocked(device.U32(d3d::kDeviceOffsetVertexShader), RecordKind::VertexShader);
+  if (!vs || !vs->entry)
+    return false;
+  for (const u32 m : vs->entry->memExportConstants) {
+    if (m)
+      return false;
+  }
+  return true;
+}
+
 bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayConstants *replay) {
   ::renut::gpu::census::Scope census_scope(::renut::gpu::census::kDrawState);  // blur-nx (2026-11-17)
   if (!g_ds_keys_ready) [[unlikely]]  // blur-nx (2026-11-17, audit #24)
     ReadDrawStateKeys();
+  {
+    static bool s_last_mw3_skip_prepass = false;
+    const bool mw3_skip_prepass = mw3::lod::SkipDepthPrepassOn();
+    if (mw3_skip_prepass != s_last_mw3_skip_prepass) [[unlikely]] {
+      s_last_mw3_skip_prepass = mw3_skip_prepass;
+      InvalidateFastDrawLocked();
+    }
+    if (mw3_skip_prepass && Mw3SkipSceneDepthPrepassLocked(device_state)) [[unlikely]]
+      return true;
+  }
   {  // sasrt-nx (2026-11-11, port 82; its GPU list's row 4; UNTESTED), sasrt_gpu_skip_cull_both: before everything else
     const bool cull_both = g_ds_keys.cull_both;
     if (cull_both && SasrtCullBothLocked(device_state, call)) [[unlikely]]
@@ -13926,7 +14115,7 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
   // Earlier memexport results reach guest memory before this draw reads them
   // (WaitForExportsLocked may submit the list: before anything is recorded).
   const FloatConstants vs_constants = DrawFloatConstants(device_state, replay, false);
-  const FloatConstants ps_constants = DrawFloatConstants(device_state, replay, true);
+  const FloatConstants ps_constants = ps ? DrawFloatConstants(device_state, replay, true) : FloatConstants{};
   // banjo-nx (2026-10-19, render-thread proposal 4): the draw's memexport streams, gathered once here (they were
   // gathered for each pass of the loop below and again for the draw: the same constants each time).
   MemExportStream exports[kMaxMemExportStreams];
@@ -14228,8 +14417,10 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
   const u32 texture_mask =
       (vs->entry ? vs->entry->textureFetchMask : 0) | (ps && ps->entry ? ps->entry->textureFetchMask : 0);
   g_fetch_3d_mask = Fetch3DMaskOf(vs, ps);  // kameo-nx (2026-11-03)
-  HandOverBeforeDrawLocked(targets, u32(device.dev().m_ControlPacket.DepthControl),
-                           u32(device.dev().m_ValuesPacket.StencilRefMask));  // kameo-nx (2026-11-03)
+  HandOverBeforeDrawLocked(
+      targets,
+      mw3_prepass_detail::EffectiveDepthControl(device.dev(), targets, mw3::lod::SkipDepthPrepassOn()),
+      u32(device.dev().m_ValuesPacket.StencilRefMask));  // kameo-nx (2026-11-03)
   g_handover_targets = &targets;  // banjo-nx (2026-10-19, banjo_deko3d_depth_handover)
   if (SasrtOrderEvery() > 0 && g_sasrt_order.on &&
       (targets.width != g_sasrt_order.tw || targets.height != g_sasrt_order.th)) [[unlikely]] {
@@ -14667,8 +14858,10 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
                      call.tessellation, false);
 #if defined(PLUME_DEKO3D)
   // banjo-nx (deko3d renderer): the deko3d shaders write memexport through a binding of the buffer itself.
-  if (memexport && IsDeko3D())
+  if (memexport && IsDeko3D()) {
     banjo::renut_gpu::record::BindMemExport(s.command_list, memexport);
+    g_bound.memexport_bound = memexport;
+  }
 #endif
   UploadAllocation sc_alloc;
   if (pushed) {

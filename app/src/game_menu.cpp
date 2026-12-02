@@ -30,6 +30,7 @@
 #include "game_menu_fonts.h"
 #include "game_menu_text.h" // blur-nx (2026-11-18): the menu's text in the Xbox 360's twelve languages
 #include "mw3_graphics_dvars.h"
+#include "mw3_lod_opt.h"
 
 #include <rex/system/flags.h>           // rex::system::EffectiveLanguage
 #include <rex/system/util/xdbf_utils.h> // the game's own languages (its XDBF)  // blur-nx (2026-11-18): Dear ImGui's misc/fonts, embedded by CMake (app/CMakeLists.txt)
@@ -48,6 +49,7 @@ uint32_t plInitialize(int service_type);
 uint32_t plGetSharedFontByType(BlurPlFontData *font, int shared_font_type);
 int RexSwitchApplyFourCoreMode(
     int on); // threading_switch.cpp: the forwarder's NPDM written or removed
+const char *RexSwitchLogDir(void);
 }
 #endif
 
@@ -73,6 +75,7 @@ REXCVAR_DEFINE_INT32(menu_background_opacity, 80, "UI",
 // blur_keys.cpp: the frame cap from the next frame, and the one in force.
 void BlurSetFrameCapLive(int fps);
 int BlurFrameCapNow();
+void Mw3ApplyVsyncModeLive(int fps);
 
 namespace blur {
 
@@ -420,8 +423,12 @@ Choice Q(std::string label,
 }
 constexpr const char *kResetKey = "#reset";
 constexpr const char *kResetGraphicsKey = "#reset_graphics";
+constexpr const char *kGraphicsSeparatorKey = "#graphics_separator";
 constexpr const char *kFrameDiagKey = "__capture_frame_diag__";
+constexpr const char *kPerfProfKey = "__perf_logs_and_stack_profiler__";
 constexpr const char *kUsernameKey = "mw3_username";
+
+bool IsSeparator(const Setting &s) { return s.key == kGraphicsSeparatorKey; }
 
 std::vector<Choice> OnOff() {
   return {C("On", "true", "true"), C("Off", "false", "false")};
@@ -498,6 +505,19 @@ std::vector<Setting> MakeSettings(const std::string &file) {
     add(T_MENUOPACITY, "menu_background_opacity", false, std::move(opacity), 8,
         Tr(H_MENUOPACITY)); // 80 %
   }
+  if (rex::cvar::GetFlagInfo("mw3_vsync_mode")) {
+    Setting vs;
+    vs.label = "VSync Mode";
+    vs.key = "mw3_vsync_mode";
+    vs.restart = false;
+    vs.always_in_file = false;
+    vs.apply_on_close = false;
+    vs.choices = {Q(std::string(Tr(C_OFF)) + " (Stock)", "Off"),
+                  Q("30 fps", "30"), Q("40 fps", "40"), Q("60 fps", "60")};
+    vs.default_choice = 0;
+    vs.help = "VSync & frame pacing: Off (uncapped), 30 fps (2x interval), 40 fps, or 60 fps.";
+    s.push_back(std::move(vs));
+  }
   if (rex::cvar::GetFlagInfo("banjo_show_fps")) {
     Setting fps;
     fps.label = "Show FPS Counter";
@@ -524,6 +544,23 @@ std::vector<Setting> MakeSettings(const std::string &file) {
   }
   if (g_game_rows) // banjo-nx (2026-11-19): the game's own rows (game_menu.h)
     g_game_rows(s, g_lang, file);
+#if REX_PLATFORM_SWITCH
+  if (rex::cvar::GetFlagInfo("switch_profile_stacks") &&
+      rex::cvar::GetFlagInfo("log_level") &&
+      rex::cvar::GetFlagInfo("log_file_writer")) {
+    Setting prof;
+    prof.label = "Perf Logs & Stack Profiler";
+    prof.key = kPerfProfKey;
+    prof.restart = true;
+    prof.always_in_file = true;
+    prof.choices = {C(std::string(Tr(C_OFF)) + " (Fast)", "false", "false"),
+                    C(std::string(Tr(C_ON)) + " (Logs + Stacks)", "true", "true")};
+    prof.default_choice = 0;
+    prof.help =
+        "Toggle log_level=\"info\", log_file_writer, switch_profile_stacks, and stacks_profile.flag (restart required).";
+    s.push_back(std::move(prof));
+  }
+#endif
   {
     Setting diag;
     diag.label = "Capture Frame Diag";
@@ -556,149 +593,108 @@ std::vector<Setting> MakeGraphics(const std::string & /*file*/) {
     x.apply_on_close = apply_on_close;
     g.push_back(std::move(x));
   };
-  auto off_on = [] {
+  auto off_on_very_low = [] {
     return std::vector<Choice>{
         C(std::string(Tr(C_OFF)) + " (Stock)", "false", "false"),
-        C(Tr(C_ON), "true", "true")};
-  };
-  const auto lines = [](const char *key) {
-    return std::atoi(rex::cvar::GetFlagByName(key).c_str());
+        C(std::string(Tr(C_ON)) + " (Default)", "true", "true")};
   };
 
-  add(std::string(Tr(T_FRAMERATE)) + " (CPU/GPU)", "frame_cap", false,
-      {Q(std::string(Tr(C_OFF)) + " (Stock)", "Off"), Q("60 fps", "60"),
-       Q("40 fps", "40"), Q("30 fps", "30")},
-      0, "Frame rate cap: Off (uncapped, Stock default), 60, 40, or 30 fps.",
-      true, false);
-#if !REX_PLATFORM_SWITCH
-  add("PC Render Resolution (GPU)", "renut_resolution", false,
-      {Q("854x480 (480p)", "480p"), Q("1280x720 (720p Stock)", "720p"),
-       Q("1920x1080 (1080p)", "1080p"), Q("2560x1440 (1440p)", "1440p"),
-       Q("3840x2160 (4K)", "4K")},
-      1,
-      "Internal 3D render resolution on PC (HUD/UI remains sharp). Default: "
-      "720p Stock.",
-      false, true);
-#endif
-  add(std::string(Tr(T_HANDHELD)) + " (GPU)", "banjo_renut_render_height_handheld", false,
-      {C("640x360", "360", "360"), C("768x432", "432", "432"),
-       C("864x486", "486", "486"), C("960x540", "540", "540"),
-       C("1024x576", "576", "576"), C("1088x612", "612", "612"),
-       C("1152x648", "648", "648"), C("1216x684", "684", "684"),
-       C("1280x720 (Stock)", "720", "720")},
-      8, Tr(H_HANDHELD), true, true);
-  add(std::string(Tr(T_DYN_HANDHELD)) + " (GPU)", "banjo_renut_dynamic_resolution_handheld", false,
-      off_on(), 0,
-      TrDD(H_DYN_HANDHELD, lines("banjo_renut_dynamic_handheld_low"),
-           lines("banjo_renut_dynamic_handheld_high")),
-      true, true);
-  add("Handheld DRS Min Height (GPU)", "banjo_renut_dynamic_handheld_low", false,
-      {C("360p", "360", "360"), C("432p", "432", "432"),
-       C("486p (Stock)", "486", "486"), C("540p", "540", "540"),
-       C("576p", "576", "576"), C("612p", "612", "612")},
-      2,
-      "Minimum 3D render height when Handheld Dynamic Resolution scales down.",
-      false, true);
-  add("Handheld DRS Max Height (GPU)", "banjo_renut_dynamic_handheld_high", false,
-      {C("540p", "540", "540"), C("576p", "576", "576"),
-       C("612p", "612", "612"), C("648p", "648", "648"),
-       C("720p (Stock)", "720", "720")},
-      4, "Maximum 3D render height when Handheld Dynamic Resolution scales up.",
-      false, true);
-  add(std::string(Tr(T_DOCKED)) + " (GPU)", "banjo_renut_render_height_docked", false,
-      {C("960x540", "540", "540"), C("1024x576", "576", "576"),
-       C("1152x648", "648", "648"), C("1280x720 (Stock)", "720", "720"),
-       C("1408x792", "792", "792"), C("1536x864", "864", "864"),
-       C("1600x900", "900", "900"), C("1728x972", "972", "972"),
-       C("1920x1080", "1080", "1080")},
-      3, Tr(H_DOCKED), true, true);
-  add("Docked Display Output (GPU)", "banjo_renut_display_height_docked", true,
-      {C("720p", "720", "720"), C("1080p (Stock)", "1080", "1080")}, 1,
-      "Docked TV swapchain & UI output resolution (720p or 1080p). Restart "
-      "required.",
-      false, false);
-  add(std::string(Tr(T_DYN_DOCKED)) + " (GPU)", "banjo_renut_dynamic_resolution_docked", false,
-      off_on(), 0,
-      TrDD(H_DYN_DOCKED, lines("banjo_renut_dynamic_docked_low"),
-           lines("banjo_renut_dynamic_docked_high")),
-      true, true);
-  add("Docked DRS Min Height (GPU)", "banjo_renut_dynamic_docked_low", false,
-      {C("540p", "540", "540"), C("612p", "612", "612"),
-       C("648p", "648", "648"), C("720p (Stock)", "720", "720"),
-       C("792p", "792", "792"), C("864p", "864", "864")},
-      3, "Minimum 3D render height when Docked Dynamic Resolution scales down.",
-      false, true);
-  add("Docked DRS Max Height (GPU)", "banjo_renut_dynamic_docked_high", false,
-      {C("720p", "720", "720"), C("864p", "864", "864"),
-       C("900p", "900", "900"), C("972p", "972", "972"),
-       C("1080p (Stock)", "1080", "1080")},
-      4, "Maximum 3D render height when Docked Dynamic Resolution scales up.",
-      false, true);
-  add("Dynamic Res GPU Target (GPU)", "banjo_renut_dynamic_gpu_ms", false,
-      {C("14 ms (60fps)", "14.0", "14.0"), C("16 ms", "16.0", "16.0"),
-       C("20 ms", "20.0", "20.0"), C("23 ms (Stock)", "23.0", "23.0"),
-       C("26 ms", "26.0", "26.0"), C("30 ms (30fps)", "30.0", "30.0")},
+  // Curated performance presets (Very Low is the default preset) + customizable preset options
+  add("Graphics Preset (CPU/GPU)", "mw3_gfx_preset", false,
+      {Q("Stock", "Stock"), Q("Medium", "Medium"), Q("Low", "Low"),
+       Q("Very Low (Default)", "Very Low"), Q("Lowest", "Lowest"),
+       Q("Custom", "Custom")},
       3,
-      "GPU frame time budget above which Dynamic Resolution lowers internal "
-      "resolution.",
+      "One-click preset tuning Far Objects, LODs, Shadows, Depth Prepass, and Post-FX. "
+      "Default: Very Low.",
       false, false);
-  add("Dynamic Res CPU-Aware (CPU/GPU)", "sasrt_dynamic_cpu_aware", false, off_on(), 0,
-      "Allow Dynamic Resolution to reduce resolution targets even when GPU is "
-      "below target if CPU lags.",
+  add("Far Objects (CPU/GPU)", "mw3_far_objects", false,
+      {Q("Stock (Off)", "Stock"), Q("Simple (Default)", "Simple"), Q("Hide", "Hide")},
+      1,
+      "Static models past Far Draw Distance: Simple keeps large silhouettes at lowest LOD; "
+      "Hide skips them.",
       false, false);
-  add(std::string(Tr(T_SMAA)) + " (GPU)", "banjo_renut_smaa", false, off_on(), 0, Tr(H_SMAA), true,
-      false);
-  add(std::string(Tr(T_MSAA)) + " (GPU)", "msaa_level", false,
-      {C(std::string(Tr(C_OFF)) + " (1x, Stock)", "1", "1"), C("2x", "2", "2"),
-       C("4x", "4", "4")},
-      0, Tr(H_MSAA), true, true);
-  add("Anisotropic Filter Cap (GPU)", "banjo_renut_anisotropy_cap", false,
-      {C("Stock (Game)", "0", "0"), C("1x (Off)", "1", "1"),
-       C("2x Max", "2", "2"), C("4x Max", "4", "4"), C("8x Max", "8", "8"),
-       C("16x Max", "16", "16")},
-      0,
-      "Cap maximum texture anisotropic filtering ratio (lower saves Switch GPU "
-      "bandwidth).",
+  add("Far Draw Distance (CPU/GPU)", "mw3_far_distance", false,
+      {Q("Stock", "Stock"), Q("900", "900"), Q("1200 (Default)", "1200"),
+       Q("1500", "1500"), Q("2000", "2000"), Q("3000", "3000")},
+      2,
+      "World distance threshold used by Far Objects culling (when Far Objects != Stock).",
       false, false);
-  add("Anisotropic Filter Floor (GPU)", "renut_anisotropic_filtering", false,
-      {Q("Stock (Game)", "Game"), Q("2x Min", "2x"), Q("4x Min", "4x"),
-       Q("8x Min", "8x"), Q("16x Min", "16x")},
-      0,
-      "Force at least this minimum anisotropic filtering ratio on 3D textures.",
+  add("Model Detail Native (CPU/GPU)", "mw3_model_detail", false,
+      {Q("Stock (1.0x)", "Stock"), Q("High (1.5x)", "High"), Q("Medium (2.0x)", "Medium"),
+       Q("Low (3.0x, Default)", "Low"), Q("Lowest (4.0x)", "Lowest")},
+      3,
+      "BO2-style native XModel LOD bias: switches distant static/dynamic models to simpler LODs "
+      "without hiding walls/buildings.",
       false, false);
-  add("Post-Process Precision (GPU)", "renut_post_process_precision", false,
-      {Q("Stock (Game)", "Game"), Q("High (16-bit)", "High")}, 0,
-      "Precision of bloom/DoF/post-process render targets: Game (8-bit Stock) "
-      "or High (16-bit).",
-      false, true);
-  add("VSync (GPU)", "renut_vsync", false, off_on(), 0,
-      "Synchronize swapchain presentation to display refresh (Stock: Off).",
-      true, false);
+  add("Shadow Far Cull (CPU/GPU)", "mw3_shadow_far_cull", false,
+      {Q("Stock (Off)", "Stock"), Q("Medium", "Medium"),
+       Q("Aggressive (Default)", "Aggressive")},
+      2,
+      "Reduces static model shadow draws at medium/far distance inside sun & spot shadow maps.",
+      false, false);
+  add("Skip Depth Prepass (CPU/GPU)", "mw3_skip_depth_prepass", false,
+      off_on_very_low(), 1,
+      "Skips non-stencil 3D scene depth prepass draws and enables Z-write on opaque color draws "
+      "(cuts ~850 draws/frame).",
+      false, false);
 
-  // MW3 engine graphics dvars (ALL default to "Stock")
-  for (const mw3::gfx::DvarSpec &spec : mw3::gfx::AllDvarSpecs()) {
-    if (!rex::cvar::GetFlagInfo(spec.cvar_key))
-      continue;
-    Setting x;
-    x.label = spec.menu_label;
-    x.key = spec.cvar_key;
-    x.restart = false;
-    x.always_in_file = false;
-    x.apply_on_close = false;
-    x.default_choice = 0;
-    x.help = spec.help;
-    for (const mw3::gfx::DvarOption &opt : spec.options)
-      x.choices.push_back(Q(opt.label, opt.value));
-    g.push_back(std::move(x));
+  const auto &all_specs = mw3::gfx::AllDvarSpecs();
+  auto add_dvar_spec = [&](const char *key, const char *very_low_val) {
+    if (!rex::cvar::GetFlagInfo(key))
+      return;
+    for (const mw3::gfx::DvarSpec &spec : all_specs) {
+      if (std::string_view(spec.cvar_key) != key)
+        continue;
+      Setting x;
+      x.label = spec.menu_label;
+      x.key = spec.cvar_key;
+      x.restart = false;
+      x.always_in_file = false;
+      x.apply_on_close = false;
+      x.help = spec.help;
+      int def = 0;
+      for (size_t i = 0; i < spec.options.size(); ++i) {
+        const auto &opt = spec.options[i];
+        if (very_low_val && rex::string::compare_case(opt.value.c_str(), very_low_val) == 0)
+          def = int(i);
+        x.choices.push_back(Q(opt.label, opt.value));
+      }
+      x.default_choice = def;
+      g.push_back(std::move(x));
+      break;
+    }
+  };
+
+  // Only the 16 MW3 engine dvars controlled by Graphics Preset
+  for (const mw3::lod::PresetEntry &entry : mw3::lod::EntriesForPreset("Very Low")) {
+    if (std::string_view(entry.cvar_key).rfind("mw3_gfx_", 0) == 0 &&
+        std::string_view(entry.cvar_key) != "mw3_gfx_preset") {
+      add_dvar_spec(entry.cvar_key, entry.value);
+    }
   }
+
+  // Colored divider separating standalone extras (FOV Scale, Fog, Water, Cull Bullets)
+  {
+    Setting sep;
+    sep.label = "EXTRA OPTIONS";
+    sep.key = kGraphicsSeparatorKey;
+    sep.always_in_file = false;
+    sep.help = "Additional standalone graphics options.";
+    g.push_back(std::move(sep));
+  }
+
+  add_dvar_spec("mw3_gfx_fov_scale", nullptr);
+  add_dvar_spec("mw3_gfx_fog", nullptr);
+  add_dvar_spec("mw3_gfx_water", nullptr);
+  add_dvar_spec("mw3_gfx_cull_bullets", nullptr);
 
   {
     Setting reset_gfx;
-    reset_gfx.label = "Reset All Graphics to Stock";
+    reset_gfx.label = "Reset Graphics to Default";
     reset_gfx.key = kResetGraphicsKey;
-    reset_gfx.choices = {C("Press to restore Stock defaults", "", "")};
-    reset_gfx.help = "Restore every Renut renderer & MW3 engine graphics "
-                     "option back to developer Stock defaults.";
+    reset_gfx.choices = {C("Press to restore Very Low defaults", "", "")};
+    reset_gfx.help = "Restore Graphics Preset to Very Low default and standalone extras to Stock.";
     reset_gfx.always_in_file = false;
     g.push_back(std::move(reset_gfx));
   }
@@ -784,6 +780,19 @@ std::string CurrentRaw(const Setting &s) {
   if (s.key == "frame_cap") {
     const int fps = BlurFrameCapNow();
     return fps <= 0 ? "Off" : std::to_string(fps);
+  }
+  if (s.key == "mw3_vsync_mode") {
+    std::string v = rex::cvar::GetFlagByName("mw3_vsync_mode");
+    if ((v.empty() || v == "Off") && rex::cvar::GetFlagByName("renut_vsync") == "true")
+      return "60";
+    return v;
+  }
+  if (s.key == kPerfProfKey) {
+    const std::string lvl = rex::cvar::GetFlagByName("log_level");
+    const bool on = !lvl.empty() && lvl != "off" &&
+                    rex::cvar::GetFlagByName("log_file_writer") == "true" &&
+                    rex::cvar::GetFlagByName("switch_profile_stacks") == "true";
+    return on ? "true" : "false";
   }
   return rex::cvar::GetFlagByName(s.key);
 }
@@ -1052,7 +1061,7 @@ void GameMenuDialog::LoadValues() {
   }
   auto load = [&](Setting &s) {
     if (s.key == kResetKey || s.key == kResetGraphicsKey ||
-        s.key == kFrameDiagKey)
+        s.key == kFrameDiagKey || IsSeparator(s))
       return;
     if (s.key == kUsernameKey) {
       if (loaded_ && s.dirty)
@@ -1083,6 +1092,8 @@ void GameMenuDialog::LoadValues() {
 }
 
 void GameMenuDialog::Change(Setting &s, int step) {
+  if (IsSeparator(s))
+    return;
   if (s.key == kFrameDiagKey) {
     renut::gpu::gpu_profile::RequestFrameDiagCapture();
     return;
@@ -1093,13 +1104,23 @@ void GameMenuDialog::Change(Setting &s, int step) {
   }
   if (s.key == kResetGraphicsKey) {
     for (Setting &g : graphics_) {
-      if (g.key != kResetGraphicsKey && g.value != g.default_choice) {
+      if (g.key != kResetGraphicsKey && !IsSeparator(g) &&
+          g.value != g.default_choice) {
         g.value = g.default_choice;
         g.dirty = true;
-        if (!g.apply_on_close)
+        if (!g.apply_on_close && g.key != "mw3_gfx_preset")
           Apply(g);
       }
     }
+    for (Setting &g : graphics_) {
+      if (g.key == "mw3_gfx_preset") {
+        g.value = g.default_choice;
+        g.dirty = true;
+        break;
+      }
+    }
+    rex::cvar::SetFlagByName("mw3_gfx_preset", "Very Low");
+    mw3::lod::RefreshFromCvars();
     mw3::gfx::NotifyChanged();
     return;
   }
@@ -1143,6 +1164,11 @@ void GameMenuDialog::Apply(Setting &s) {
     BlurSetFrameCapLive(c.raw == "Off" ? 0 : std::atoi(c.raw.c_str()));
     return;
   }
+  if (s.key == "mw3_vsync_mode") {
+    rex::cvar::SetFlagByName(s.key, c.raw);
+    Mw3ApplyVsyncModeLive(c.raw == "Off" ? 0 : std::atoi(c.raw.c_str()));
+    return;
+  }
   if (s.key == "menu_font") { // the atlas made again before the next frame,
                               // with this font
     rex::cvar::SetFlagByName(s.key, c.raw);
@@ -1159,10 +1185,46 @@ void GameMenuDialog::Apply(Setting &s) {
 #endif
     return;
   }
+  if (s.key == "mw3_gfx_preset") {
+    rex::cvar::SetFlagByName(s.key, c.raw);
+    if (c.raw != "Custom") {
+      for (const mw3::lod::PresetEntry &entry : mw3::lod::EntriesForPreset(c.raw)) {
+        rex::cvar::SetFlagByName(entry.cvar_key, entry.value);
+        for (Setting &g : graphics_) {
+          if (g.key == entry.cvar_key) {
+            const int idx = FindChoice(g, entry.value);
+            if (idx >= 0) {
+              g.value = idx;
+              g.dirty = true;
+            }
+            break;
+          }
+        }
+      }
+    }
+    mw3::lod::RefreshFromCvars();
+    mw3::gfx::NotifyChanged();
+    return;
+  }
   if (!rex::cvar::SetFlagByName(s.key, c.raw))
     REXLOG_WARN("game menu: {} = {} not taken", s.key, c.raw);
-  if (s.key.rfind("mw3_gfx_", 0) == 0)
+  if (mw3::lod::IsPresetManagedKey(s.key)) {
+    for (Setting &g : graphics_) {
+      if (g.key == "mw3_gfx_preset") {
+        const int custom_idx = FindChoice(g, "Custom");
+        if (custom_idx >= 0 && g.value != custom_idx) {
+          g.value = custom_idx;
+          g.dirty = true;
+          rex::cvar::SetFlagByName("mw3_gfx_preset", "Custom");
+        }
+        break;
+      }
+    }
+    mw3::lod::RefreshFromCvars();
     mw3::gfx::NotifyChanged();
+  } else if (s.key.rfind("mw3_gfx_", 0) == 0) {
+    mw3::gfx::NotifyChanged();
+  }
 #if REX_PLATFORM_SWITCH
   if (s.key.rfind("input_p", 0) == 0)
     rex::input::nx::RebuildButtonMaps();
@@ -1171,6 +1233,8 @@ void GameMenuDialog::Apply(Setting &s) {
 
 void GameMenuDialog::Save() {
   std::vector<FileEdit> edits;
+  bool wrote_perf_prof = false;
+  bool perf_prof_on = false;
   auto collect = [&](Setting &s) {
     if (s.key == kUsernameKey) {
       if (!s.dirty)
@@ -1184,9 +1248,21 @@ void GameMenuDialog::Save() {
       return;
     }
     if (!s.dirty || s.key == kResetKey || s.key == kResetGraphicsKey ||
-        s.key == kFrameDiagKey || s.value < 0)
+        s.key == kFrameDiagKey || IsSeparator(s) || s.value < 0)
       return;
     s.dirty = false;
+    if (s.key == kPerfProfKey) {
+      wrote_perf_prof = true;
+      perf_prof_on = (s.choices[size_t(s.value)].raw == "true");
+      edits.push_back(FileEdit{"log_level", false, perf_prof_on ? "\"info\"" : "\"off\""});
+      edits.push_back(FileEdit{"log_file_writer", false, perf_prof_on ? "true" : "false"});
+      edits.push_back(FileEdit{"switch_profile_stacks", false, perf_prof_on ? "true" : "false"});
+      return;
+    }
+    if (s.key == "mw3_vsync_mode") {
+      const bool vsync_on = (s.choices[size_t(s.value)].raw != "Off");
+      edits.push_back(FileEdit{"renut_vsync", false, vsync_on ? "true" : "false"});
+    }
     FileEdit e;
     e.key = s.key;
     if (!s.always_in_file && s.value == s.default_choice)
@@ -1214,6 +1290,26 @@ void GameMenuDialog::Save() {
     if (e.key == "four_core_mode")
       REXLOG_INFO("game menu: four-core mode {}: {}", e.toml,
                   RexSwitchApplyFourCoreMode(e.toml == "true" ? 1 : 0));
+  if (wrote_perf_prof) {
+    const char *log_dir = RexSwitchLogDir();
+    if (log_dir && log_dir[0]) {
+      std::error_code ec;
+      std::filesystem::path dir(log_dir);
+      std::filesystem::path flag = dir / "stacks_profile.flag";
+      if (perf_prof_on) {
+        std::filesystem::create_directories(dir, ec);
+        if (FILE *fp = std::fopen(flag.string().c_str(), "wb"))
+          std::fclose(fp);
+      } else {
+        std::filesystem::remove(flag, ec);
+      }
+      REXLOG_INFO("game menu: stacks_profile.flag {} ({})",
+                  perf_prof_on ? "created" : "removed", flag.string());
+    }
+  }
+#else
+  (void)wrote_perf_prof;
+  (void)perf_prof_on;
 #endif
 }
 
@@ -1285,14 +1381,20 @@ void GameMenuDialog::OnDraw(ImGuiIO &io) {
       if (Pressed(ImGuiKey_GamepadDpadUp, ImGuiKey_GamepadLStickUp,
                   ImGuiKey_UpArrow)) {
         row = (row + rows - 1) % rows;
+        if (tab_ == kGraphics && IsSeparator(graphics_[size_t(row)]))
+          row = (row + rows - 1) % rows;
         scroll_to_row_ = true;
       }
       if (Pressed(ImGuiKey_GamepadDpadDown, ImGuiKey_GamepadLStickDown,
                   ImGuiKey_DownArrow)) {
         row = (row + 1) % rows;
+        if (tab_ == kGraphics && IsSeparator(graphics_[size_t(row)]))
+          row = (row + 1) % rows;
         scroll_to_row_ = true;
       }
       row = std::clamp(row, 0, rows - 1);
+      if (tab_ == kGraphics && IsSeparator(graphics_[size_t(row)]))
+        row = (row + 1) % rows;
       if (tab_ != kAchievements) {
         Setting &s = tab_ == kSettings   ? settings_[size_t(row)]
                      : tab_ == kGraphics ? graphics_[size_t(row)]
@@ -1510,6 +1612,25 @@ void GameMenuDialog::DrawSettingsRows(std::vector<Setting> &rows, bool controls,
   int &selected = row_[tab_];
   for (size_t i = 0; i < rows.size(); ++i) {
     Setting &s = rows[i];
+    if (IsSeparator(s)) {
+      const ImVec2 p = ImGui::GetCursorScreenPos();
+      ImGui::Dummy(ImVec2(width, row_height_));
+      const float cy = p.y + row_height_ * 0.5f;
+      const ImU32 div_col = IM_COL32(255, 196, 48, 240);
+      const ImVec2 ts = ImGui::CalcTextSize(s.label.c_str());
+      const float cx = p.x + width * 0.5f;
+      const float lx0 = p.x + pad;
+      const float lx1 = cx - ts.x * 0.5f - pad;
+      const float rx0 = cx + ts.x * 0.5f + pad;
+      const float rx1 = p.x + width - pad;
+      if (lx1 > lx0)
+        dl->AddLine(ImVec2(lx0, cy), ImVec2(lx1, cy), div_col, 2.5f);
+      if (rx1 > rx0)
+        dl->AddLine(ImVec2(rx0, cy), ImVec2(rx1, cy), div_col, 2.5f);
+      dl->AddText(ImVec2(cx - ts.x * 0.5f, p.y + (row_height_ - font) * 0.5f),
+                  div_col, s.label.c_str());
+      continue;
+    }
     const bool sel = int(i) == selected;
     const ImVec2 p = ImGui::GetCursorScreenPos();
     ImGui::PushID(int(i));

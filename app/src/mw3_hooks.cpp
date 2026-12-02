@@ -15,6 +15,7 @@
 #include <rex/ppc/func.h>
 #include <rex/system/xmemory.h>
 
+#include "cpu/mw3_hand_natives.h"
 #include "mw3_startup_overlay.h"
 #include "renut_engine/gpu/backend/render_thread.h"
 
@@ -628,3 +629,95 @@ wait_event:
     goto wait_event;
   }
 }
+
+#ifdef MW3_BUILD_MP
+REX_EXTERN(__imp__sub_824FF178);
+REX_HOOK_RAW(sub_824FF178) {
+  mw3::cpu::DispatchLzxDecode<__imp__sub_824FF178>(ctx, base);
+}
+
+REX_EXTERN(__imp__sub_82357210);
+REX_HOOK_RAW(sub_82357210) {
+  mw3::cpu::DispatchVoiceFilter<__imp__sub_82357210>(ctx, base);
+}
+
+REX_EXTERN(__imp__sub_8250AAB0);
+REX_HOOK_RAW(sub_8250AAB0) {
+  mw3::cpu::DispatchReverb<__imp__sub_8250AAB0>(ctx, base);
+}
+
+REX_EXTERN(__imp__sub_823FE448);
+REX_HOOK_RAW(sub_823FE448) {
+  mw3::cpu::DispatchCulling<0x83D0016Cu, __imp__sub_823FE448>(ctx, base);
+}
+
+REX_EXTERN(__imp__sub_8241A5C0);
+REX_HOOK_RAW(sub_8241A5C0) {
+  mw3::cpu::DispatchSkin<__imp__sub_8241A5C0>(ctx, base);
+}
+
+REX_EXTERN(__imp__sub_82418F20);
+REX_HOOK_RAW(sub_82418F20) {
+  mw3::cpu::DispatchSkinKernel<1, __imp__sub_82418F20>(ctx, base);
+}
+
+REX_EXTERN(__imp__sub_824191F8);
+REX_HOOK_RAW(sub_824191F8) {
+  mw3::cpu::DispatchSkinKernel<2, __imp__sub_824191F8>(ctx, base);
+}
+
+REX_EXTERN(__imp__sub_82419568);
+REX_HOOK_RAW(sub_82419568) {
+  mw3::cpu::DispatchSkinKernel<3, __imp__sub_82419568>(ctx, base);
+}
+
+REX_EXTERN(__imp__sub_82419970);
+REX_HOOK_RAW(sub_82419970) {
+  mw3::cpu::DispatchSkinKernel<4, __imp__sub_82419970>(ctx, base);
+}
+#else
+REX_EXTERN(__imp__sub_82472858);
+REX_HOOK_RAW(sub_82472858) {
+  mw3::cpu::DispatchLzxDecode<__imp__sub_82472858>(ctx, base);
+}
+
+REX_EXTERN(__imp__sub_8232D390);
+REX_HOOK_RAW(sub_8232D390) {
+  mw3::cpu::DispatchVoiceFilter<__imp__sub_8232D390>(ctx, base);
+}
+
+REX_EXTERN(__imp__sub_8247E168);
+REX_HOOK_RAW(sub_8247E168) {
+  mw3::cpu::DispatchReverb<__imp__sub_8247E168>(ctx, base);
+}
+
+REX_EXTERN(__imp__sub_823D3B80);
+REX_HOOK_RAW(sub_823D3B80) {
+  mw3::cpu::DispatchCulling<0x8407FAECu, __imp__sub_823D3B80>(ctx, base);
+}
+
+REX_EXTERN(__imp__sub_823EFD38);
+REX_HOOK_RAW(sub_823EFD38) {
+  mw3::cpu::DispatchSkin<__imp__sub_823EFD38>(ctx, base);
+}
+
+REX_EXTERN(__imp__sub_823EE698);
+REX_HOOK_RAW(sub_823EE698) {
+  mw3::cpu::DispatchSkinKernel<1, __imp__sub_823EE698>(ctx, base);
+}
+
+REX_EXTERN(__imp__sub_823EE970);
+REX_HOOK_RAW(sub_823EE970) {
+  mw3::cpu::DispatchSkinKernel<2, __imp__sub_823EE970>(ctx, base);
+}
+
+REX_EXTERN(__imp__sub_823EECE0);
+REX_HOOK_RAW(sub_823EECE0) {
+  mw3::cpu::DispatchSkinKernel<3, __imp__sub_823EECE0>(ctx, base);
+}
+
+REX_EXTERN(__imp__sub_823EF0E8);
+REX_HOOK_RAW(sub_823EF0E8) {
+  mw3::cpu::DispatchSkinKernel<4, __imp__sub_823EF0E8>(ctx, base);
+}
+#endif

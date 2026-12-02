@@ -1389,8 +1389,8 @@ namespace plume {
         }
         pthread_attr_destroy(&attr);
         pthread_detach(thread);
-        logf("device ready: queue with zcull %s, depth targets %scompressed, vertex shader outputs %s, 1 MB of queue "
-             "command memory; uam compile thread started", g_deko3dOptions.zcull ? "on" : "off",
+        logf("device ready: queue with zcull %s, depth targets %scompressed, vertex shader outputs %s; uam compile thread started",
+             g_deko3dOptions.zcull ? "on" : "off",
              g_deko3dOptions.depthCompression ? "" : "not ", g_deko3dOptions.vsOutputs ? "pruned per pipeline" : "all written");
         return true;
     }
