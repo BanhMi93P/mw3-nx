@@ -22,7 +22,7 @@
 1. [How to Install](#how-to-install)
 2. [Sphaira 39-Bit NSP Forwarder & 4-Core Unlock](#sphaira-39-bit-nsp-forwarder--4-core-unlock)
 3. [Title Update (TU24) & Optional DLC Installer](#title-update-tu24--optional-dlc-installer)
-4. [Verified Release File Sizes & Checksums](#verified-release-file-sizes--checksums)
+4. [Verified File Sizes & Checksums](#verified-file-sizes--checksums)
 5. [Controls (Optimized for Nintendo Switch)](#controls-optimized-for-nintendo-switch)
 6. [Multiplayer Offline Bots (Bot Warfare) & Advanced Setup](#multiplayer-offline-bots-bot-warfare--advanced-setup)
 7. [In-Game Settings Menu & Graphics Presets](#in-game-settings-menu--graphics-presets)
@@ -93,21 +93,73 @@ sdmc:/switch/mw3-nx/
 
 ---
 
-## Verified Release File Sizes & Checksums
+## Verified File Sizes & Checksums
 
-Verify your SD card files against the current release build:
+Use the tables below to verify that your release files and Xbox 360 inputs match the tested build.
+
+### Release Distribution Files (`switch/mw3-nx/`)
 
 <div align="center">
 
 | File | Size | SHA-256 | MD5 |
 | --- | --- | --- | --- |
-| `COD_MW3.nro` (SP + Spec Ops) | `66,584,623` B (`63.50 MiB`) | `a6189a0e1bf42700f365cfefc84573648e75e6a3d0f1002a1b8345351e4267b9` | `eba7c65cd2e4063791a6bb52d18b5279` |
-| `COD_MW3_MP.nro` (MP + Bot Warfare) | `68,227,119` B (`65.07 MiB`) | `4405c63bbed2063a6a647d65ae1178ea028ffdbe4e87d73b420b917532f344cf` | `5b28b11b128f794fa1355e980db6e2d2` |
-| `COD_MW3.toml` (Release, logs OFF) | `2,164` B | `cf7f0c6ae3cc8d83bb25689e7cc1700ff9a99d19ea565b5573ac9522788136d8` | `2e9f36b5fbf6d3de87e418d6120402d8` |
-| `deko3d_glsl.bin` (`36,520` shaders) | `164,764,336` B (`157.13 MiB`) | `004fa178b5f1ef1b2898d854aea1693fc237b2e124531d18ededa24eaed3da54` | `5a9069f8c91d73859d71aacfa4a5a21c` |
-| `deko3d_shaders.bin` (Maxwell DKSH) | `560,708,920` B (`534.73 MiB`) | `795bddbee336f9a892b0f2a4bbfc77a61bc473118acdd8afb30cce5bf71c5f48` | `debc4859e406d6893690c73b835da956` |
+| `mw3-nx-v1.0.0.zip` | `389,211,399 B` (`371.18 MiB`) | `71f255e3b45d3a3be7198273e6ef49244094f2ab09843b41868c67aeb92c77d1` | `6bf3c7e4c1c86da61f192445471416bf` |
+| `COD_MW3.nro` (SP + Spec Ops) | `66,584,623 B` (`63.50 MiB`) | `a6189a0e1bf42700f365cfefc84573648e75e6a3d0f1002a1b8345351e4267b9` | `eba7c65cd2e4063791a6bb52d18b5279` |
+| `COD_MW3_MP.nro` (MP + Bot Warfare) | `68,227,119 B` (`65.07 MiB`) | `4405c63bbed2063a6a647d65ae1178ea028ffdbe4e87d73b420b917532f344cf` | `5b28b11b128f794fa1355e980db6e2d2` |
+| `COD_MW3.toml` (Release, logs OFF) | `2,164 B` | `cf7f0c6ae3cc8d83bb25689e7cc1700ff9a99d19ea565b5573ac9522788136d8` | `2e9f36b5fbf6d3de87e418d6120402d8` |
+| `deko3d_glsl.bin` (`36,520` shaders) | `164,764,336 B` (`157.13 MiB`) | `004fa178b5f1ef1b2898d854aea1693fc237b2e124531d18ededa24eaed3da54` | `5a9069f8c91d73859d71aacfa4a5a21c` |
+| `deko3d_shaders.bin` (Maxwell DKSH) | `560,708,920 B` (`534.73 MiB`) | `795bddbee336f9a892b0f2a4bbfc77a61bc473118acdd8afb30cce5bf71c5f48` | `debc4859e406d6893690c73b835da956` |
 
 </div>
+
+### Tested Base Executables (`game/`) & Required Title Update (`Update/`)
+
+<div align="center">
+
+| File | Version / ID | Size | SHA-256 | MD5 |
+| --- | --- | --- | --- | --- |
+| `game/default.xex` | Base `0.0.0.2` (`415608CB` / `30775D59`) | `6,082,560 B` (`5.80 MiB`) | `e94de720373d668a2bd592dfc74339bfbbc98cca993176fcd055b1449633bcd1` | `6f524f8bb7d9bd25dcf8978aaa732a90` |
+| `game/default_mp.xex` | Base `0.0.0.2` (`415608CB` / `30775D59`) | `6,705,152 B` (`6.39 MiB`) | `0d7669844122b8f94e29ec87baf6bf0a7b84ab4abad8a82b43aa444682f90f7c` | `38e171c0e942525f8c6b31a04fa9fac4` |
+| `Update/tu00000002_00000000` | Title Update 24 (`415608CB` / `30775D59`) | `11,919,360 B` (`11.37 MiB`) | `7f922d41a90a7c2640eca1363a5be2a2003cc3e29f990e6ac09db3f109203c37` | `d2c0a13bcb36edf2b32e44a9d12549a3` |
+
+</div>
+
+<details>
+<summary><b>Tested Optional DLC (<code>dlc/</code>) Packages — All 25 Packs</b></summary>
+
+<div align="center">
+
+| File Name | Content Name | Size | SHA-256 | MD5 |
+| --- | --- | --- | --- | --- |
+| `dlc/0B335CBB87AD8382757573CE6513DB843245B08341` | Elite Drop 15: U-Turn/Vortex | `78,446,592 B` (`74.81 MiB`) | `8d5bcb34f46b022833196ef6f5230da23d8acfd6ad60b8ff36a172ff2471b838` | `71515ec646ebb6ce6de1bb053667927a` |
+| `dlc/10193000C2AF94AFD4C987BAD6D7F633497E51BB41` | Elite Drop 7: Sanctuary | `91,287,552 B` (`87.06 MiB`) | `6ac13a8a819494373e403dabfde75fc789223fa6bdcfb83e383e376127926d63` | `c8f192d66f917cdb9383a51215c45602` |
+| `dlc/11DA2EEFDCA16A0BAC1C2969E1B30F7C64813C6841` | Elite Drop 24: Parish | `104,484,864 B` (`99.64 MiB`) | `300c137e63a95b00f8ff4a3627f87d3d75a36d3ffce3299daa94521ff51c3291` | `d237d1c483147e44ed983906004055c3` |
+| `dlc/209039E222C3711BEF8E262E6102A6AB0F9DFCD341` | Elite Drop 2: Liberation | `105,259,008 B` (`100.38 MiB`) | `e290f57827289c6ffe0af10e63c1f0becc7413b6c95567b81f9034120a497898` | `92d2cc5876814aeb681e1f23cf782883` |
+| `dlc/2826E38CC7D8BD26B8BE9821EAE658088D186A5241` | Free to Public - Erosion/Aground | `165,130,240 B` (`157.48 MiB`) | `5b18da500c88ccd054e03416d7051fe1b8aed4100e0017735c25d77bf4e0982b` | `a3baaa53511b2e7e834e04220f134a4e` |
+| `dlc/486487FDB9D2B02EF3109BDC8AAD3C2F8233C01F41` | Map Pack 03 Subscribers | `93,384,704 B` (`89.06 MiB`) | `674254bf3bab7ec56ecc128fe5616a0f0415a17a20a5fca235aebb36d1015e0a` | `7f85e79b897a5763c478dc36d3d2743b` |
+| `dlc/5194C68CBE34BE0B775ADEE4485C4694D676F66A41` | Elite Drop 16: Decommission | `128,765,952 B` (`122.80 MiB`) | `43c895cff9d45091e04ab68a9829da2e611a421d05e463f6325b07852af43bf1` | `a5b0c08c2f2ad5354009f6d4fa74ca55` |
+| `dlc/5D7BA77451F8E29CD75AC07953246296B87CC06F41` | Elite Drop 18: Vertigo | `102,715,392 B` (`97.96 MiB`) | `ab600b9dce68984cc02489cf4cd2cef6ac4f17174109cebbff8d225112d2a96a` | `9ad5fcbeeb3820d7b2768a832157d504` |
+| `dlc/75D4D29CF2101626B194A6A0A8EA323C5049298641` | Elite Drop 13: Arctic Recon | `203,247,616 B` (`193.83 MiB`) | `a27a077f7a42300ed4f355ac5dbf5889b6fff7421e5f5add3904c07b5b4c0eed` | `43efc7f5b917a6f7d72f654295f497c6` |
+| `dlc/773307702800E26F20C2C92B885CD354ADC2496541` | Elite Drop 21: Survival Chaos | `57,344 B` (`0.05 MiB`) | `7797ce24e51dfcb1bc9a94aa9319664803a209be3910ec1029f252be61843233` | `ea38ba612453519285526c8ea1287b30` |
+| `dlc/7A8DF595A5916B24BCB61EE74B139CC444220D3D41` | Elite Drop 6: Negotiator | `7,852,032 B` (`7.49 MiB`) | `05968147af2a3a0272540a9a680210e932d94fb3538932647028f9a7aa0eca4e` | `58d797007c18072abeb16aac4f8f73a3` |
+| `dlc/80828E01E4B0DF7A093A041BEC5D0F9BF067337F41` | Elite Drop 23: Boardwalk | `107,302,912 B` (`102.33 MiB`) | `5977be9912a9f0a1749f597e8003de522f92e4553f1dfe9d6aea1acf74fc2038` | `8a012301d1335b6ac67f11a7c2e9df3e` |
+| `dlc/8FE6C897F8CD8DA3FA1110A3E212C4B9C44A6F2C41` | Elite Drop 14: Intersection | `154,181,632 B` (`147.04 MiB`) | `9a3122d7f606d71678fee509fbdfe11688ee75c7773b18ca49671ff1201347d6` | `859db60948aa5fe2ef272301c7a7e924` |
+| `dlc/96019D18D5E77AA2F47E5B3E20A8DA05545C824D41` | Elite Drop 1: Piazza Map | `77,000,704 B` (`73.43 MiB`) | `967d9f1e837f2b58af1e3991b149fdd1ec010a6e468ce7b66a2d67222ed08a19` | `a8adf85c55123d57d3f3a29ce0b79033` |
+| `dlc/9CA80B673A96AAC0F0BBA5DE87EA02D096758D2341` | Elite Drop 17: Offshore | `130,764,800 B` (`124.71 MiB`) | `8b8b9a7f1ce448c98bc2711000e232cffd8247e752c31dd1f312b6c28e5a6d11` | `ac5b8350bd22da451c4fe81d2e6d6c16` |
+| `dlc/A329D8F543387A81C5AE371A3EDE303BF431F5FD41` | Elite Drop 8: Foundation | `119,537,664 B` (`114.00 MiB`) | `443918ccf120ef9e1e496111a03ba64e16d873a2ef021ff3d66cfc3fddc0e620` | `11655feceb37dcb6152fe3f70dceca6c` |
+| `dlc/B023A9AFF51648BF1FF3917030EBBC602D26D19C41` | Elite Drop 10: Kill Switch | `154,144,768 B` (`147.00 MiB`) | `e505533c73d12fdc417042a483384af8cc9ef10ab2ea4be0457b24d5a06593c0` | `3dbc40779fc19616e6824c4bc6c4f1c1` |
+| `dlc/B4A4BB06ED01B3DDCF3CFFC1D4CA7089688A4F1941` | Elite Drop 9: Oasis | `99,577,856 B` (`94.96 MiB`) | `a0dd4b9460dc2028c53558fd7a6c75c90e36094830294c72c7aca43d1bd07406` | `904adcb283ffbbcd8b6b141c3262958b` |
+| `dlc/B6380C99FC9D672CD8686BA655349223DF83D6D941` | Elite Drop 5: Black Ice | `141,025,280 B` (`134.49 MiB`) | `8c1cb486d1aed9ef88b00b83ddac9815de53e76fb2bcae0eb23c008f7db6d69f` | `02df168988de1928f9745939d3bdceb1` |
+| `dlc/BCCE07B6313C010DBE8A69F8B50FD0368A2DE92141` | Elite Drop 12: Getaway/Lookout | `144,896,000 B` (`138.18 MiB`) | `01024ea0a9a8263eb2a65ad08116075369f3a7be310b03bb32e9267120bd0e1a` | `97f36bf6bb5278663372725b74822c40` |
+| `dlc/C7E3BD098A1AEE665C590A4DE6DE4905284263A341` | Elite Drop 20: Special Delivery | `178,180,096 B` (`169.93 MiB`) | `38f6bd86d446c8e94c137e3956092461cf15b386bf5f7a4753428ff5814f4ddd` | `853737aa5631d4a691d3952fb0bceedf` |
+| `dlc/D90FE8BFDE793F5D9C0BF3CDA556E63DED4205BA41` | Elite Drop 19: Light Em Up | `25,051,136 B` (`23.89 MiB`) | `a044ef6ae4d6c06d7ce94fbed5c320cd0492d5c7117de6cbad3ca9a0dc9a6ec8` | `bf2263ae68cce5516d60bd2ac7fd2cb8` |
+| `dlc/DBE84F6D087491C7CC33527E0BD3B624877640DC41` | Free to Public - Terminal | `68,177,920 B` (`65.02 MiB`) | `d4c61d3accf0d2bf9049cc44a3d50572c0ae801209fb7d9c0a157a6a3fd42e58` | `c1de9dc47f0591cead4c90e91444651e` |
+| `dlc/EC093B1015ACA2AAA461A8FA10D31F2E2E25ECA941` | Elite Drop 4: Black Box | `84,721,664 B` (`80.80 MiB`) | `83cef880926fae1598528a75f651c809b75b45fb3dae35246dc4a01a5480c3da` | `2649582c6ba40cd33354b18f6691317b` |
+| `dlc/F5AB640991C261532EBD6A878D704AF8FA2A15AD41` | Elite Drop 11: Iron Clad | `18,669,568 B` (`17.80 MiB`) | `c6ee2e0b9dc90920f8f2c2155885386b22837d15fef6207db0ac15734a75bbb9` | `86ea76e6b0e6fb27808499169bc4bb75` |
+
+</div>
+
+</details>
 
 ---
 
