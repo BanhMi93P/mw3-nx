@@ -20,6 +20,7 @@
 
 #include "renut_engine/gpu/backend/backend.h"
 #include "renut_engine/gpu/backend/gpu_profile.h"
+#include "renut_engine/gpu/backend/lsfg_present.h"
 #include "renut_engine/gpu/render/draw.h"
 #include "renut_engine/gpu/render/textures.h"
 #include "renut_engine/gpu/log.h"
@@ -84,6 +85,8 @@ namespace {
 // renut_vsync onto the swapchain (both backends start with it on). Vulkan
 // makes the change by recreating the swapchain, which needsResize asks for.
 void ApplyVsync(VideoState &s) {
+  if (lsfg_present::Active())
+    return;
   static bool applied = true;
   static uint32_t applied_interval = 0;
   const int vsync_fps = Mw3VsyncTargetFps();
@@ -108,6 +111,7 @@ void RebuildSwapChain(VideoState &s) {
   if (s.list_open)
     detail::SubmitAndAdvance(s, nullptr, nullptr);
   detail::WaitAllSubmitted(s);
+  lsfg_present::Drain(s);
   banjo::renut_gpu::record::Drain();  // banjo-nx (2026-11-21, item 5): the stage's presents on this swap chain made
   s.swap_framebuffers.clear();
   if (!s.swap_chain->resize() || !detail::BuildSwapChainTargets(s)) {
@@ -635,11 +639,54 @@ void PresentLocked(VideoState &s, const PresentImage *image) {
     return;
   }
 
-  plume::RenderCommandSemaphore *acquire = s.acquire_semaphores[s.frame].get();
-  uint32_t image_index = 0;
   // banjo-nx (2026-11-21, item 5): the stage's last present or kick submit made first (the queue is one thread's at a time).
   banjo::renut_gpu::record::WaitStageCall(std::max(g_last_present_call, detail::TakeLastStageKickCall()));
   g_last_present_call = 0;
+
+#if defined(RENUT_LSFG)
+  {
+    plume::RenderTexture *lsfg_tex = nullptr;
+    plume::RenderFramebuffer *lsfg_fb = nullptr;
+    uint32_t lsfg_w = 0, lsfg_h = 0;
+    if (lsfg_present::BeforeDraw(s, &lsfg_tex, &lsfg_fb, &lsfg_w, &lsfg_h)) {
+      if (!Video::EnsureCommandListLocked())
+        return;
+      static const uint32_t kLsfgProfileLabel = gpu_profile::Label("present and overlays (LSFG)");
+      gpu_profile::Mark(s, kLsfgProfileLabel);
+      plume::RenderCommandList *cmd = s.command_list;
+      cmd->barriers(plume::RenderBarrierStage::GRAPHICS,
+                    plume::RenderTextureBarrier(lsfg_tex, plume::RenderTextureLayout::COLOR_WRITE));
+      cmd->setFramebuffer(lsfg_fb);
+      const bool scan_out = image && image->texture && image->descriptor != kInvalidDescriptor;
+      bool covers = false;
+      if (scan_out) {
+        const FrameFit fit = FitFrame(lsfg_w, lsfg_h, image->source_width ? image->source_width : image->width,
+                                      image->source_height ? image->source_height : image->height);
+        covers = fit.viewport.x <= 0.0f && fit.viewport.y <= 0.0f &&
+                 fit.viewport.x + fit.viewport.width >= float(lsfg_w) &&
+                 fit.viewport.y + fit.viewport.height >= float(lsfg_h);
+      }
+      if (!covers)
+        cmd->clearColor(0, plume::RenderColor(0.0f, 0.0f, 0.0f, 1.0f));
+      if (scan_out)
+        RecordScanOut(s, *image, lsfg_w, lsfg_h);
+      cmd->setViewports(plume::RenderViewport(0.0f, 0.0f, float(lsfg_w), float(lsfg_h)));
+      cmd->setScissors(plume::RenderRect(0, 0, int32_t(lsfg_w), int32_t(lsfg_h)));
+      if (s.overlay_hook)
+        s.overlay_hook(cmd, lsfg_fb, lsfg_w, lsfg_h);
+      overlay::DrawLocked(cmd, lsfg_w, lsfg_h);
+      cmd->setFramebuffer(nullptr);
+      cmd->barriers(plume::RenderBarrierStage::GRAPHICS,
+                    plume::RenderTextureBarrier(lsfg_tex, plume::RenderTextureLayout::GENERAL));
+      detail::SubmitAndAdvance(s, nullptr, nullptr, /*force_sync_submit=*/true);
+      lsfg_present::SubmitFrame(s);
+      return;
+    }
+  }
+#endif
+
+  plume::RenderCommandSemaphore *acquire = s.acquire_semaphores[s.frame].get();
+  uint32_t image_index = 0;
   auto acquire_image = [&] {
     render_thread::WaitScope wait;
     return s.swap_chain->acquireTexture(acquire, &image_index);

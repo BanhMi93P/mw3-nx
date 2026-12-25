@@ -59,6 +59,7 @@ sdmc:/switch/mw3-nx/
   Update/                    <- Place raw TU24 STFS package (e.g. tu00000002_00000000) or extracted TU24 files
   dlc/                       <- Optional: place raw MW3 Xbox 360 STFS DLC packages here
   mods/                      <- Optional: custom Bot Warfare overrides (botnames.txt / waypoint .csv) or Spec Ops .gscbin mods
+  lsfg/                      <- Optional: place your own Lossless.dll here for LSFG 2x Frame Generation (not included)
 ```
 
 > [!NOTE]
@@ -113,9 +114,9 @@ Use the tables below to verify that your release files and Xbox 360 inputs match
 
 | File | Size | SHA-256 | MD5 |
 | --- | --- | --- | --- |
-| `mw3-nx-v1.0.1.zip` | `389,211,565 B` (`371.18 MiB`) | `35bbbcb7ae1f3223eef83b7f51432f04b3748df2087901983f5b69958989546f` | `149180532c64522d34e5c9479462bb65` |
-| `COD_MW3.nro` (SP + Spec Ops) | `66,584,623 B` (`63.50 MiB`) | `a6189a0e1bf42700f365cfefc84573648e75e6a3d0f1002a1b8345351e4267b9` | `eba7c65cd2e4063791a6bb52d18b5279` |
-| `COD_MW3_MP.nro` (MP + Bot Warfare) | `68,227,119 B` (`65.07 MiB`) | `4405c63bbed2063a6a647d65ae1178ea028ffdbe4e87d73b420b917532f344cf` | `5b28b11b128f794fa1355e980db6e2d2` |
+| `mw3-nx-v1.0.2.zip` | `391,922,873 B` (`373.77 MiB`) | `e24994c91d56c665ed8399740ef090952091087a6630c0d3e686e43fc0482069` | `21683d03ca3dc2d69d2439d946919710` |
+| `COD_MW3.nro` (SP + Spec Ops, LSFG + PGO) | `68,202,543 B` (`65.04 MiB`) | `531154b72824e507daafda8f56834ff49b4fb6794ab06755c9e9a3f05ae1669f` | `7228405492e9eaea13c0349af9300289` |
+| `COD_MW3_MP.nro` (MP + Bot Warfare, LSFG + PGO) | `70,295,599 B` (`67.04 MiB`) | `0f0991230f8f1716a735143bb34c4b2fb9e00afe4b136944dbdae4b575ecb6c1` | `d82b14a5ccfb5feaf9b16f095684a5bc` |
 | `COD_MW3.toml` (v1.0.1, Better Default Graphics, logs OFF) | `2,430 B` | `5be09ecd2b8e1c9f7209d95a21b0f18ad092264192a84ab29ce066ab1391baff` | `5cb492d03fe7e22c46652be05b110eb3` |
 | `deko3d_glsl.bin` (`36,520` shaders) | `164,764,336 B` (`157.13 MiB`) | `004fa178b5f1ef1b2898d854aea1693fc237b2e124531d18ededa24eaed3da54` | `5a9069f8c91d73859d71aacfa4a5a21c` |
 | `deko3d_shaders.bin` (Maxwell DKSH) | `560,708,920 B` (`534.73 MiB`) | `795bddbee336f9a892b0f2a4bbfc77a61bc473118acdd8afb30cce5bf71c5f48` | `debc4859e406d6893690c73b835da956` |
@@ -282,6 +283,7 @@ Hold **`+` + `−`** at any time to open the live overlay menu (saved automatica
 ### Key `Settings` Tab Options
 
 - **`VSync Mode`:** `Off (Stock)`, `30 fps` (2x swap interval), `40 fps`, or `60 fps` — pick `30 fps` or `40 fps` if you prefer flat frame pacing in heavy Campaign missions.
+- **`LSFG Frame Gen`:** `Off`, `30 -> 60`, `25 -> 50`, or `20 -> 40` — optional 2x Frame Generation (requires your own `Lossless.dll` placed in `sdmc:/switch/mw3-nx/lsfg/` or `sdmc:/config/lsfg/`).
 - **`Show FPS Counter`** & **`Show Profiler Overlay`:** Toggle live on-screen telemetry (`Off` by default).
 - **`Perf Logs & Stack Profiler`:** Single-click toggle for `log_level = "info"`, `log_file_writer = true`, `switch_profile_stacks = true`, and `stacks_profile.flag` (requires restart; **OFF** by default in release).
 - **`Capture Frame Diag`:** Dumps one frame's GPU timestamps, deko3d counters, and draw trace to `logs/`.

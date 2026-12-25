@@ -74,6 +74,8 @@ int BlurFrameCapNow() {
   return v.empty() || v == "Off" ? 0 : std::atoi(v.c_str());
 }
 
+std::atomic<int> g_renut_lsfg_hold_fps{0};
+
 void renutFrameLimit() {
   using clock = std::chrono::steady_clock;
   static const int configured = [] {
@@ -84,7 +86,10 @@ void renutFrameLimit() {
     return v.empty() || v == "Off" ? 0 : std::atoi(v.c_str());
   }();
   const int live = g_frame_cap_live.load(std::memory_order_relaxed);
-  const int fps = live >= 0 ? live : configured;
+  int fps = live >= 0 ? live : configured;
+  const int lsfg_hold = g_renut_lsfg_hold_fps.load(std::memory_order_relaxed);
+  if (lsfg_hold > 0 && (fps <= 0 || lsfg_hold < fps))
+    fps = lsfg_hold;
   if (fps <= 0) {
     static const bool pacing = banjo::display_sync::FramePacingOn();
     if (pacing)

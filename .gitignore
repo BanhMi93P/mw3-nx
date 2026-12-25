@@ -60,3 +60,13 @@ pgo/*
 # 2026-11-11 (port 81): the in-place copies' form has a profile of its own (CMake BANJO_PGO_DIR_IN_PLACE), kept the same way
 pgo-inplace/*
 !pgo-inplace/*.gcda
+# MP PGO profiles (separated from SP so stream files never collide)
+pgo-mp/*
+!pgo-mp/*.gcda
+pgo-mp-inplace/*
+!pgo-mp-inplace/*.gcda
+# LSFG runtime assets & caches (never commit Lossless.dll or compiled DKSH caches)
+/lsfg/
+/framegen/
+Lossless.dll
+lsfgdump/

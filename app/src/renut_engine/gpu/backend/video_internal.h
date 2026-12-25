@@ -24,7 +24,8 @@ void WaitAllSubmitted(VideoState &s);
 // Ends and submits the open list for the current slot, then moves to the next
 // slot, waiting its fence and draining it.
 void SubmitAndAdvance(VideoState &s, plume::RenderCommandSemaphore *wait,
-                      plume::RenderCommandSemaphore *signal);
+                      plume::RenderCommandSemaphore *signal,
+                      bool force_sync_submit = false);
 
 // Completes draw work recorded ahead of its data (draw.cpp) and closes any
 // open render pass state before the list is ended.

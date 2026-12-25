@@ -2601,7 +2601,9 @@ namespace plume {
             t->ownsMemory = false;
             DkImageLayoutMaker m;
             dkImageLayoutMakerDefaults(&m, device->dk);
-            m.flags = DkImageFlags_UsageRender | DkImageFlags_UsagePresent | DkImageFlags_HwCompression | DkImageFlags_Usage2DEngine;
+            m.flags = DkImageFlags_UsageRender | DkImageFlags_UsagePresent |
+                      (g_deko3dOptions.swapchainCompression ? DkImageFlags_HwCompression : 0u) |
+                      DkImageFlags_Usage2DEngine;
             m.format = format;
             m.dimensions[0] = w;
             m.dimensions[1] = h;

@@ -12,6 +12,7 @@ Copy the contents of `mw3-nx/` to `sdmc:/switch/mw3-nx/`:
 - `Update/` — Place TU24 (`tu00000002_00000000` for `415608CB / 30775D59` raw STFS OR extracted `default.xexp`, `default_mp.xexp`, `patch*.ff`, `*.pak`)
 - `dlc/` — Optional: place raw MW3 STFS DLC packages here; auto-extracted & verified with progress bar on first launch
 - `mods/` — Optional: external Bot Warfare overrides (`mods/bot_warfare/scriptdata/botnames.txt`, `waypoints/*.csv`)
+- `lsfg/` — Optional: place your own `Lossless.dll` here to enable LSFG 2x Frame Generation (not included)
 
 ## IMPORTANT: Create TWO Sphaira 39-Bit NSP Forwarders (4-Core Mode)
 Album applet mode will run out of memory. Use **Sphaira -> Options -> Install Forwarder** with **39-bit address space** enabled to create **BOTH** forwarders:
@@ -26,7 +27,7 @@ Album applet mode will run out of memory. Use **Sphaira -> Options -> Install Fo
 ## Switch Controls & Menus
 - **Menus:** Nintendo `A` Confirm / `B` Back / `X` / `Y`
 - **Combat (Default Shooter):** `B` Jump | `A` Crouch/Prone | `Y` Reload/Use | `X` Swap Weapon | `ZL`/`ZR` Aim/Fire | `L`/`R` Grenades
-- **`PLUS + MINUS` (`+` + `-`):** Open/Close In-Game Settings & Graphics Menu (`Very Low` preset, `VSync Mode` 30/40/60 fps, `MP Bot Count`, `Player Name`, `Show FPS`, `Perf Logs`).
+- **`PLUS + MINUS` (`+` + `-`):** Open/Close In-Game Settings & Graphics Menu (`Very Low` preset, `VSync Mode` 30/40/60 fps, `LSFG Frame Gen`, `MP Bot Count`, `Player Name`, `Show FPS`, `Perf Logs`).
 - **Multiplayer Bot Warfare (`COD_MW3_MP.nro`):**
   - Open **System Link -> Create Match -> Start Match** (11 bots auto-fill for 6v6 by default; change live in `+` + `-` -> `Settings` -> `MP Bot Count`).
   - Press **`D-Pad Down`** in-game to open the advanced **Bot Warfare v2.4.1** menu (`ZL`/`ZR` scroll, `B` select, `D-Pad Down` back/close) to configure bot difficulty, fill mode, teams, killstreaks, loadouts, and behavior.

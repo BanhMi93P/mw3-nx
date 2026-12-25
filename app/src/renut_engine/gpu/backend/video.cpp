@@ -31,6 +31,7 @@
 #include "renut_engine/perf/frame_stats.h"
 #include "renut_engine/gpu/backend/backend.h"
 #include "renut_engine/gpu/backend/gpu_profile.h"
+#include "renut_engine/gpu/backend/lsfg_present.h"
 #include "renut_engine/gpu/log.h"
 #include "renut_engine/gpu/backend/native_window.h"
 #include "renut_engine/gpu/render/pipeline.h"
@@ -1093,9 +1094,10 @@ void SubmitAndWaitLocked(VideoState &s) {
 }
 
 void SubmitAndAdvance(VideoState &s, plume::RenderCommandSemaphore *wait,
-                      plume::RenderCommandSemaphore *signal) {
+                      plume::RenderCommandSemaphore *signal,
+                      bool force_sync_submit) {
   const uint32_t cur = s.frame;
-  if (s.list_open && StageSubmitOn(s) && !gpu_profile::FrameDiagActive()) {
+  if (s.list_open && !force_sync_submit && StageSubmitOn(s) && !gpu_profile::FrameDiagActive()) {
     // banjo-nx (2026-11-21, item 5): the stage ends and submits the frame after its last commands; the render thread
     // hands the ring's ranges to the cleaner (the stage waits for them) and goes on.
     FinishRecordingLocked(s);
@@ -1273,6 +1275,7 @@ bool Video::CreateHostDevice() {
   s.texture_mip_ps =
       CreateHostShader(s.device.get(), RENUT_HOST_SHADER(texture_mip_ps), "texture_mip_ps");
   StartPipelinePrebuild();
+  lsfg_present::Init();
 
   s.host_ready = true;
   return true;
@@ -1292,6 +1295,8 @@ void Video::BeginShutdown() {
   std::lock_guard lock(s.mutex);
   if (s.queue)
     detail::WaitAllSubmitted(s);
+  lsfg_present::Drain(s);
+  lsfg_present::Shutdown();
   banjo::renut_gpu::BeforeDeviceDestroyed();  // banjo-nx: the pipeline cache's last save
 }
 

@@ -1339,6 +1339,7 @@ namespace plume {
         // fable2-nx (2026-11-11): 128 KB; Fable 2's biggest mesh vertex shader (vs_C6F41EDC5FB1189C) needed 96,256
         // bytes and was not loaded ("needs 96256 bytes of scratch a warp, the queue has 65536").
         qm.perWarpScratchMemorySize = 128u << 10;
+        qm.maxConcurrentComputeJobs = std::clamp<uint32_t>(g_deko3dOptions.maxComputeJobs, 128u, 4096u);
         perWarpScratch = qm.perWarpScratchMemorySize;
         queue = dkQueueCreate(&qm);
         if (!queue) {
@@ -2381,6 +2382,7 @@ namespace plume {
             std::lock_guard<std::mutex> lock(compileMutex);
             compilerReady = true;
         }
+        compileDone.notify_all();
         for (;;) {
             CompileJob *job = nullptr;
             {
@@ -2456,7 +2458,7 @@ namespace plume {
             static const uam::Stage stages[] = {uam::Stage::Vertex, uam::Stage::TessCtrl, uam::Stage::TessEval,
                                                 uam::Stage::Geometry, uam::Stage::Fragment, uam::Stage::Compute};
             const uint64_t t0 = armTicksToNs(armGetSystemTick());
-            {
+            if (!job->rawCompute) {
                 static uint32_t logged = 0;
                 // S4ep2-XBLA-nx (Deko3DOptions::logEveryCompile): every compile, not the first 4.
                 if (logged < 4 || g_deko3dOptions.logEveryCompile) {
@@ -2506,9 +2508,16 @@ namespace plume {
                 }
             }
             // port 56 (mk9-nx, fastFirstCompile): one pass for a compile a drawing thread waits for.
-            const bool fast = !job->async && job->drawWaits && g_deko3dOptions.fastFirstCompile;
-            uam::Result r = fast ? uam::compileFast(stages[std::min<uint32_t>(job->stage, 5)], job->source->c_str())
-                                 : uam::compile(stages[std::min<uint32_t>(job->stage, 5)], job->source->c_str());
+            const bool fast = !job->rawCompute && !job->async && job->drawWaits && g_deko3dOptions.fastFirstCompile;
+            uam::Result r;
+            if (job->rawCompute) {
+                uam::setBanjoFlags(0);
+                r = uam::compile(uam::Stage::Compute, job->source->c_str());
+                uam::setBanjoFlags(g_deko3dOptions.uamFlags);
+            } else {
+                r = fast ? uam::compileFast(stages[std::min<uint32_t>(job->stage, 5)], job->source->c_str())
+                         : uam::compile(stages[std::min<uint32_t>(job->stage, 5)], job->source->c_str());
+            }
             if (fast)
                 g_deko3dStats.fastCompiles++;
             g_deko3dStats.shaderCompileNs += armTicksToNs(armGetSystemTick()) - t0;
@@ -2645,6 +2654,68 @@ namespace plume {
             g_deko3dStats.compileBackgroundWaits++;
         }
         return job.ok;
+    }
+
+    bool Deko3DDevice::compileRawCompute(const std::string &source, std::vector<uint8_t> &dksh, std::string &log,
+                                         bool throttle) {
+        if (!dk) {
+            log = "deko3d device not initialized";
+            return false;
+        }
+        CompileJob job;
+        job.stage = DkStage_Compute;
+        job.source = &source;
+        job.dksh = &dksh;
+        job.log = &log;
+        job.rawCompute = true;
+        job.drawWaits = !throttle;
+        job.urgent = !throttle;
+        s32 waiterPriority = 0;
+        bool lend = !throttle && g_deko3dOptions.compilePriority > 0 &&
+                    R_SUCCEEDED(svcGetThreadPriority(&waiterPriority, CUR_THREAD_HANDLE));
+        {
+            std::lock_guard<std::mutex> lock(compileMutex);
+            if (compileStop) {
+                log = "uam compile worker stopped";
+                return false;
+            }
+            auto at = throttle
+                          ? std::find_if(compileQueue.begin(), compileQueue.end(),
+                                         [](const CompileJob *j) { return j->async; })
+                          : std::find_if(compileQueue.begin(), compileQueue.end(),
+                                         [](const CompileJob *j) { return j->async || j->rawCompute; });
+            compileQueue.insert(at, &job);
+            lend = lend && compileThreadHandle != 0 && waiterPriority < compileBasePriority;
+            if (lend) {
+                compileWaiters.push_back(waiterPriority);
+                applyCompilePriority();
+            }
+        }
+        compileWake.notify_one();
+        const bool boost = !throttle && g_deko3dOptions.compileWaitBoost;
+        if (boost)
+            boostBegin();
+        std::unique_lock<std::mutex> lock(compileMutex);
+        compileDone.wait(lock, [&] { return job.done || (compileStop && !compilerReady); });
+        if (lend) {
+            auto it = std::find(compileWaiters.begin(), compileWaiters.end(), waiterPriority);
+            if (it != compileWaiters.end())
+                compileWaiters.erase(it);
+            applyCompilePriority();
+        }
+        lock.unlock();
+        if (boost)
+            boostEnd();
+        return job.done && job.ok;
+    }
+
+    bool Deko3DCompileCompute(const std::string &glsl, std::vector<uint8_t> &dksh, std::string &log, bool throttle) {
+        Deko3DDevice *d = g_imageDevice;
+        if (!d) {
+            log = "deko3d device not initialized";
+            return false;
+        }
+        return d->compileRawCompute(glsl, dksh, log, throttle);
     }
 
     // banjo-nx (2026-10-21, asyncVariants): a background compile done (uam thread): into the cache file and the device's

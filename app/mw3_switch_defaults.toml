@@ -110,6 +110,8 @@ banjo_renut_clear_repeat = true
 banjo_renut_same_state_draw = true
 banjo_gpu_boost = true
 banjo_display_sync = false
+ssasr_present_uncompressed = true
+renut_lsfg_compute_jobs = 512
 
 renut_format_7e3_rg11b10 = true
 renut_vsync = false

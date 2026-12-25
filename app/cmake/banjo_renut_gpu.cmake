@@ -157,3 +157,55 @@ if(KATAMARI_RENUT_HOOKS)
     target_compile_definitions(banjo_renut_gpu PRIVATE KATAMARI_RENUT_HOOKS=1)
     target_compile_definitions(renut PRIVATE KATAMARI_RENUT_HOOKS=1)
 endif()
+
+# Optional on-Switch LSFG frame generation runtime (requires user-supplied Lossless.dll at run time).
+if(REXGLUE_PLATFORM_SWITCH)
+    option(BANJO_RENUT_LSFG "Switch: enable optional LSFG frame generation (lsfg-deko3d)" ON)
+    if(BANJO_RENUT_LSFG)
+        set(_lsfg_dir "${CMAKE_SOURCE_DIR}/thirdparty/lsfg-deko3d")
+        set(_spirv_cross_dir "${CMAKE_SOURCE_DIR}/thirdparty/spirv-cross")
+        add_library(lsfg_deko3d STATIC
+            "${_lsfg_dir}/src/binding.cpp"
+            "${_lsfg_dir}/src/cache_format.cpp"
+            "${_lsfg_dir}/src/cache_load.cpp"
+            "${_lsfg_dir}/src/cache_store.cpp"
+            "${_lsfg_dir}/src/dksh.cpp"
+            "${_lsfg_dir}/src/error.cpp"
+            "${_lsfg_dir}/src/image_graph.cpp"
+            "${_lsfg_dir}/src/layout.cpp"
+            "${_lsfg_dir}/src/pe_resources.cpp"
+            "${_lsfg_dir}/src/schedule.cpp"
+            "${_lsfg_dir}/src/sha256.cpp"
+            "${_lsfg_dir}/src/shader_set.cpp"
+            "${_lsfg_dir}/src/spirv_module.cpp")
+        target_include_directories(lsfg_deko3d PUBLIC "${_lsfg_dir}/include")
+        target_compile_features(lsfg_deko3d PUBLIC cxx_std_20)
+        target_compile_options(lsfg_deko3d PRIVATE -O2 -fno-rtti -fno-exceptions)
+        set_target_properties(lsfg_deko3d PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
+
+        add_library(spirv_cross_lsfg STATIC
+            "${_spirv_cross_dir}/spirv_cfg.cpp"
+            "${_spirv_cross_dir}/spirv_cross.cpp"
+            "${_spirv_cross_dir}/spirv_cross_parsed_ir.cpp"
+            "${_spirv_cross_dir}/spirv_glsl.cpp"
+            "${_spirv_cross_dir}/spirv_parser.cpp")
+        target_include_directories(spirv_cross_lsfg PUBLIC "${_spirv_cross_dir}")
+        target_compile_features(spirv_cross_lsfg PUBLIC cxx_std_17)
+        target_compile_options(spirv_cross_lsfg PRIVATE -O2 -fexceptions)
+        set_target_properties(spirv_cross_lsfg PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
+
+        set(_lsfg_sources
+            "${CMAKE_SOURCE_DIR}/src/renut_engine/gpu/backend/lsfg_dxbc.cpp"
+            "${CMAKE_SOURCE_DIR}/src/renut_engine/gpu/backend/lsfg_translate.cpp"
+            "${CMAKE_SOURCE_DIR}/src/renut_engine/gpu/backend/lsfg_prepare_renut.cpp"
+            "${CMAKE_SOURCE_DIR}/src/renut_engine/gpu/backend/lsfg_present.cpp")
+        target_sources(banjo_renut_gpu PRIVATE ${_lsfg_sources})
+        set_source_files_properties(${_lsfg_sources} PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
+        set_source_files_properties(
+            "${CMAKE_SOURCE_DIR}/src/renut_engine/gpu/backend/lsfg_translate.cpp"
+            PROPERTIES COMPILE_OPTIONS "-fexceptions")
+        target_link_libraries(banjo_renut_gpu PUBLIC lsfg_deko3d spirv_cross_lsfg)
+        target_compile_definitions(banjo_renut_gpu PRIVATE RENUT_LSFG=1)
+        target_compile_definitions(renut PRIVATE RENUT_LSFG=1)
+    endif()
+endif()

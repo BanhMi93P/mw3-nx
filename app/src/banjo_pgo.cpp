@@ -99,7 +99,11 @@ void DumpNow() {
 }
 
 void Start() {
+#if defined(MW3_BUILD_MP)
+  const std::filesystem::path folder = rex::filesystem::GetExecutableFolder() / "pgo_mp";
+#else
   const std::filesystem::path folder = rex::filesystem::GetExecutableFolder() / "pgo";
+#endif
   std::error_code ec;
   std::filesystem::create_directories(folder, ec);
   for (int n = 1; n < 100000; ++n) {

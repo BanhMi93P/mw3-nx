@@ -257,6 +257,7 @@ public:
       rex::cvar::SetFlagByName("mw3_bot_warfare", "false");
       rex::cvar::SetFlagByName("mw3_specops_ally_bot", "false");
       rex::cvar::SetFlagByName("mw3_gfx_depth_prepass", "Stock");
+      rex::cvar::SetFlagByName("renut_lsfg_mode", "0");
       rex::cvar::SetFlagByName("log_level", "info");
       rex::cvar::SetFlagByName("log_file_writer", "true");
     }

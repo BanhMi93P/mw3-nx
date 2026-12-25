@@ -33,6 +33,12 @@ REXCVAR_DEFINE_INT32(banjo_deko3d_swap_interval, 1, "Banjo/Enhancements",
                      "deko3d: the display refreshes each image is held for with vsync on, 1-4 (fnxf_xiii's frame "
                      "interval: 2 shows a 30 fps game evenly at 60 Hz, paced by the display itself). 1: as before")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(ssasr_present_uncompressed, true, "Banjo/Enhancements",
+                    "deko3d: allocate swapchain images without HwCompression so LSFG 2D-engine blits stay safe")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_INT32(renut_lsfg_compute_jobs, 512, "Banjo/Enhancements",
+                     "deko3d: DkQueueMaker::maxConcurrentComputeJobs (128-4096) for LSFG compute wave overlap")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 // Port 161 (from fnxf_xiii, its note of 2026-11-05): see DiagLogWriter.
 REXCVAR_DEFINE_BOOL(banjo_deko3d_log_writer, true, "Banjo/Enhancements",
                     "deko3d.log's progress lines (memory blocks, compile threads, swapchain) written and flushed by a "
@@ -729,6 +735,8 @@ void InstallShaderCache() {
   options.swapInterval = (vsync_fps == 30)
                              ? 2u
                              : uint32_t(std::clamp<int32_t>(REXCVAR_GET(banjo_deko3d_swap_interval), 1, 4));  // port 165
+  options.swapchainCompression = !REXCVAR_GET(ssasr_present_uncompressed);
+  options.maxComputeJobs = uint32_t(std::clamp<int32_t>(REXCVAR_GET(renut_lsfg_compute_jobs), 128, 4096));
   options.asyncVariants = Deko3DAsyncVariantsOn();  // banjo-nx (2026-10-21)
   // The uam thread on the background compile core, below the game's threads (2026-10-18).
   options.compileCore = Deko3DCompileCore();

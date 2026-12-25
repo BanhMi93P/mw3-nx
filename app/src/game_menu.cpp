@@ -2,6 +2,7 @@
 #include "game_menu.h"
 
 #include "renut_engine/gpu/backend/gpu_profile.h"
+#include "renut_engine/gpu/backend/lsfg_present.h"
 
 #include <algorithm>
 #include <cfloat>
@@ -518,6 +519,52 @@ std::vector<Setting> MakeSettings(const std::string &file) {
     vs.help = "VSync & frame pacing: Off (uncapped), 30 fps (2x interval), 40 fps, or 60 fps.";
     s.push_back(std::move(vs));
   }
+  if (rex::cvar::GetFlagInfo("renut_lsfg_mode")) {
+    {
+      Setting fg;
+      fg.label = "LSFG Frame Gen";
+      fg.key = "renut_lsfg_mode";
+      fg.restart = false;
+      fg.always_in_file = false;
+      fg.choices = {Q(Tr(C_OFF), "0"), Q("30 -> 60", "1"), Q("25 -> 50", "2"), Q("20 -> 40", "3")};
+      fg.default_choice = 0;
+      fg.help = "Lossless Scaling Frame Generation (requires Lossless.dll in lsfg/).";
+      s.push_back(std::move(fg));
+    }
+    {
+      Setting pm;
+      pm.label = "LSFG Mode";
+      pm.key = "renut_lsfg_performance";
+      pm.restart = false;
+      pm.always_in_file = false;
+      pm.choices = {Q("Performance", "true"), Q("Quality", "false")};
+      pm.default_choice = 0;
+      pm.help = "LSFG shader variant: Performance (faster) or Quality.";
+      s.push_back(std::move(pm));
+    }
+    {
+      Setting fl;
+      fl.label = "LSFG Flow Scale";
+      fl.key = "renut_lsfg_flow";
+      fl.restart = false;
+      fl.always_in_file = false;
+      fl.choices = {Q("Quarter (1/4)", "3"), Q("Half (1/2)", "2"), Q("Full (1/1)", "1")};
+      fl.default_choice = 0;
+      fl.help = "Optical flow resolution scale (lower is faster on Switch).";
+      s.push_back(std::move(fl));
+    }
+    {
+      Setting hh;
+      hh.label = "LSFG Height (Handheld)";
+      hh.key = "renut_lsfg_height_handheld";
+      hh.restart = false;
+      hh.always_in_file = false;
+      hh.choices = {Q("360p", "360"), Q("480p", "480"), Q("540p", "540"), Q("630p", "630"), Q("720p", "720")};
+      hh.default_choice = 2;
+      hh.help = "Internal LSFG processing height in handheld mode (blitted to display).";
+      s.push_back(std::move(hh));
+    }
+  }
   if (rex::cvar::GetFlagInfo("banjo_show_fps")) {
     Setting fps;
     fps.label = "Show FPS Counter";
@@ -978,8 +1025,11 @@ GameMenuDialog::GameMenuDialog(
       [this] { Toggle(); });
 }
 
+std::atomic<bool> g_renut_game_menu_open{false};
+
 GameMenuDialog::~GameMenuDialog() {
   rex::ui::UnregisterBind("bind_game_menu");
+  g_renut_game_menu_open.store(false, std::memory_order_relaxed);
   if (state_ != State::kClosed)
     rex::ui::SetGameInputBlocked(false);
 }
@@ -1003,6 +1053,8 @@ void GameMenuDialog::Open() {
       Relabel();
   }
   LoadValues();
+  g_renut_game_menu_open.store(true, std::memory_order_relaxed);
+  renut::gpu::lsfg_present::KickPrepareIfNeeded();
   rex::ui::SetGameInputBlocked(true);
   state_ = State::kOpening;
   scroll_to_row_ = true;
@@ -1167,6 +1219,25 @@ void GameMenuDialog::Apply(Setting &s) {
   if (s.key == "mw3_vsync_mode") {
     rex::cvar::SetFlagByName(s.key, c.raw);
     Mw3ApplyVsyncModeLive(c.raw == "Off" ? 0 : std::atoi(c.raw.c_str()));
+    return;
+  }
+  if (s.key == "renut_lsfg_mode") {
+    if (c.raw != "0") {
+      renut::gpu::lsfg_present::KickPrepareIfNeeded();
+      if (renut::gpu::lsfg_present::GetStatus() == renut::gpu::lsfg_present::Status::NotInstalled) {
+        rex::cvar::SetFlagByName(s.key, "0");
+        s.value = 0;
+        return;
+      }
+    }
+    rex::cvar::SetFlagByName(s.key, c.raw);
+    renut::gpu::lsfg_present::KickPrepareIfNeeded();
+    return;
+  }
+  if (s.key == "renut_lsfg_performance" || s.key == "renut_lsfg_flow" ||
+      s.key == "renut_lsfg_height_handheld") {
+    rex::cvar::SetFlagByName(s.key, c.raw);
+    renut::gpu::lsfg_present::KickPrepareIfNeeded();
     return;
   }
   if (s.key == "menu_font") { // the atlas made again before the next frame,
@@ -1347,6 +1418,7 @@ void GameMenuDialog::OnDraw(ImGuiIO &io) {
     // (the + that closed the menu too).
     if (!AnyButtonDown()) {
       rex::ui::SetGameInputBlocked(false);
+      g_renut_game_menu_open.store(false, std::memory_order_relaxed);
       state_ = State::kClosed;
     }
     return;
@@ -1677,11 +1749,22 @@ void GameMenuDialog::DrawSettingsRows(std::vector<Setting> &rows, bool controls,
     }
     // The value, between its arrows.
     std::string value;
+    bool lsfg_err = false;
     if (s.key == kResetKey || s.key == kResetGraphicsKey) {
       value = s.choices[0].label;
     } else if (s.key == kFrameDiagKey) {
       const std::string st = renut::gpu::gpu_profile::FrameDiagStatus();
       value = st.empty() ? s.choices[0].label : st;
+    } else if (s.key == "renut_lsfg_mode") {
+      const std::string st = renut::gpu::lsfg_present::RowStatusLabel();
+      if (!st.empty()) {
+        value = st;
+        lsfg_err = renut::gpu::lsfg_present::StatusIsError();
+      } else if (s.value < 0) {
+        value = s.custom;
+      } else {
+        value = s.choices[size_t(s.value)].label;
+      }
     } else if (s.key == kUsernameKey) {
       value = sel ? (s.custom + "  [Edit]") : s.custom;
     } else if (s.value < 0) {
@@ -1700,8 +1783,10 @@ void GameMenuDialog::DrawSettingsRows(std::vector<Setting> &rows, bool controls,
                       s.value != s.default_choice; // Off: the warning's colour
     const ImVec2 vs = ImGui::CalcTextSize(value.c_str());
     const float vx = p.x + value_x + (value_w - vs.x) * 0.5f;
+    const ImVec4 lsfg_red(1.0f, 0.22f, 0.22f, 1.0f);
     dl->AddText(ImVec2(vx, ty),
-                U32(warn      ? kWarn
+                U32(lsfg_err  ? lsfg_red
+                    : warn    ? kWarn
                     : pending ? kPending
                               : (sel ? kAccent : kText)),
                 value.c_str());
@@ -1912,12 +1997,23 @@ void GameMenuDialog::DrawFooter(float height) {
               ImVec2(p.x + width + 4.0f, p.y + font * 0.2f), U32(kAccentDim),
               2.0f);
   bool warning = false;
+  std::string lsfg_footer;
   const std::string *help =
       HelpOf(tab_, row_, settings_, graphics_, controls_, &warning);
+  if (tab_ == kSettings && row_[0] < int(settings_.size()) &&
+      settings_[size_t(row_[0])].key.rfind("renut_lsfg_", 0) == 0) {
+    lsfg_footer = renut::gpu::lsfg_present::StatusText();
+    if (!lsfg_footer.empty()) {
+      help = &lsfg_footer;
+      warning = renut::gpu::lsfg_present::StatusIsError();
+    }
+  }
+  const ImVec4 footer_red(1.0f, 0.22f, 0.22f, 1.0f);
   if (help && !help->empty())
     dl->AddText(g_text_font, g_text_size,
                 ImVec2(p.x + font * 0.3f, p.y + font * 0.45f),
-                U32(warning ? kWarn : kTextDim), help->c_str(), nullptr,
+                U32(warning ? (lsfg_footer.empty() ? kWarn : footer_red) : kTextDim),
+                help->c_str(), nullptr,
                 width - font * 0.6f);
   // The * note and the buttons, at the bottom.
   const char *keys = tab_ == kAchievements ? kKeysScroll : kKeysList;

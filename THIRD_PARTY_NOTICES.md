@@ -39,6 +39,9 @@ this repository (`app/`, `tools/`, `docs/`) is GPL-3.0 (`LICENSE`).
   Pinhorn (SIL Open Font License 1.1); Cousine by Steve Matteson (Apache License 2.0). The default ("System") is the
   console's own shared font, read at run time, not shipped.
 - **deko3d** (devkitPro): zlib, linked from devkitPro's portlibs.
+- **lsfg-deko3d** (`app/thirdparty/lsfg-deko3d`, by PalindromicBreadLoaf): GPL-3.0-or-later, optional frame generation runtime. The user supplies their own `Lossless.dll` at run time; it is not shipped with this project.
+- **SPIRV-Cross** (`app/thirdparty/spirv-cross`, by KhronosGroup): Apache-2.0 / MIT, used to translate LSFG SPIR-V compute shaders to GLSL for `uam`.
+- **LSFG Switch integration patterns** (`app/src/renut_engine/gpu/backend/lsfg_*`): GPL-3.0-or-later, adapted from [nfsmw-nx](https://github.com/StevensND/nfsmw-nx) by StevensND and `celosia-nx`/`blacklight_reswitch` by `lemasterxar5` (with DXBC/order templates from the Megabonk Switch framegen kit).
 
 ## Libraries
 

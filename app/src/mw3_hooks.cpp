@@ -445,6 +445,40 @@ REX_HOOK_RAW(sub_822EE118) {
       "[MW3] Intercepted MP -> Singleplayer switch thunk on Switch; showing COD_MW3.nro notice");
   mw3::RequestModeSwitchNotice();
 }
+
+REX_EXTERN(__imp__sub_821AD040);
+REX_EXTERN(__imp__sub_821ABEC0);
+REX_EXTERN(__imp__sub_8232AF18);
+REX_EXTERN(__imp__sub_822AE590);
+REX_EXTERN(__imp__sub_8243FBC8);
+REX_HOOK_RAW(sub_821AD040) {
+  if (ctx.r3.u32 != 0u) {
+    __imp__sub_821AD040(ctx, base);
+    return;
+  }
+  const uint64_t saved_lr = ctx.lr;
+  const uint32_t file_info_va =
+      rex::memory::load_and_swap<uint32_t>(GuestRaw(base, 0x8288F780u));
+  rex::memory::store_and_swap<uint32_t>(GuestRaw(base, 0x825A3968u), 1u);
+  rex::memory::MarkStoreCardsAt(base, 0x825A3968u, 4u);
+  ctx.r3.u64 = 0x8288F7B0u;
+  ctx.r4.u64 = 0u;
+  ctx.r5.u64 = static_cast<uint64_t>(file_info_va + 12u);
+  ctx.r8.s64 = static_cast<int64_t>(static_cast<int32_t>(0x825A0000u));
+  ctx.r9.s64 = 1;
+  ctx.r10.u64 = file_info_va;
+  ctx.lr = 0x821AD088u;
+  __imp__sub_821ABEC0(ctx, base);
+  if (ctx.r3.s32 != 0) {
+    __imp__sub_8232AF18(ctx, base);
+    ctx.r3.s64 = 1000;
+    ctx.lr = 0x821AD09Cu;
+    __imp__sub_822AE590(ctx, base);
+    __imp__sub_8232AF18(ctx, base);
+    __imp__sub_8243FBC8(ctx, base);
+  }
+  ctx.lr = saved_lr;
+}
 #else
 // UI_StartMultiplayer -> XamLoaderLaunchTitle("default_mp.xex", 0).
 // Intercept before audio/render teardown and show a clean NRO switch modal.

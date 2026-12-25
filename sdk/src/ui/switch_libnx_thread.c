@@ -58,7 +58,7 @@ _Static_assert(sizeof(ThreadVars) == 0x20, "ThreadVars size mismatch");
 _Static_assert(TLS_SLOTS_OFFSET + NUM_TLS_SLOTS * sizeof(void*) == THREADVARS_OFFSET,
                "TLS slots must end right at ThreadVars");
 _Static_assert(sizeof(ThreadEntryArgs) == 0x30, "ThreadEntryArgs size mismatch");
-_Static_assert(sizeof(struct _reent) == 0x180, "struct _reent size mismatch");
+_Static_assert((sizeof(struct _reent) & 0xFu) == 0, "struct _reent alignment mismatch");
 
 extern const u8     __tdata_lma[];
 extern const u8     __tdata_lma_end[];

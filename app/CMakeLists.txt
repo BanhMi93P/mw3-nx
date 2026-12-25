@@ -792,10 +792,17 @@ if(REXGLUE_PLATFORM_SWITCH)
         "inline-unit-growth of the game code with a profile (empty: the compiler's)")
     set(BANJO_PGO "" CACHE STRING "Profile-guided optimisation of the Switch build: empty, generate or use")
     set_property(CACHE BANJO_PGO PROPERTY STRINGS "" generate use)
-    set(BANJO_PGO_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../pgo" CACHE PATH "Folder of the PGO profile (.gcda files)")
-    # sasrt-nx (2026-11-11, port 81; machine copies in place): the in-place form's profile.
-    set(BANJO_PGO_DIR_IN_PLACE "${CMAKE_CURRENT_SOURCE_DIR}/../pgo-inplace" CACHE PATH
-        "Folder of the PGO profile (.gcda files) of the in-place copies' form (SASRT_HOT_IN_PLACE)")
+    if(MW3_BUILD_MP)
+        set(BANJO_PGO_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../pgo-mp" CACHE PATH "Folder of the PGO profile (.gcda files)")
+        # sasrt-nx (2026-11-11, port 81; machine copies in place): the in-place form's profile.
+        set(BANJO_PGO_DIR_IN_PLACE "${CMAKE_CURRENT_SOURCE_DIR}/../pgo-mp-inplace" CACHE PATH
+            "Folder of the PGO profile (.gcda files) of the in-place copies' form (SASRT_HOT_IN_PLACE)")
+    else()
+        set(BANJO_PGO_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../pgo" CACHE PATH "Folder of the PGO profile (.gcda files)")
+        # sasrt-nx (2026-11-11, port 81; machine copies in place): the in-place form's profile.
+        set(BANJO_PGO_DIR_IN_PLACE "${CMAKE_CURRENT_SOURCE_DIR}/../pgo-inplace" CACHE PATH
+            "Folder of the PGO profile (.gcda files) of the in-place copies' form (SASRT_HOT_IN_PLACE)")
+    endif()
     if(SASRT_HOT_IN_PLACE)
         set(_banjo_pgo_profile "${BANJO_PGO_DIR_IN_PLACE}")
     else()

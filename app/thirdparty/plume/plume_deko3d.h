@@ -863,6 +863,7 @@ namespace plume {
             // fetch-specialised pipelines, built on the prebuild thread while the draws use the generic one): no rest.
             bool urgent = false;
             bool background = false;  // asked by a thread that does not draw (Deko3DSetBackgroundThread): queued last
+            bool rawCompute = false;  // LSFG: raw compute GLSL compiled with uamFlags=0, skipping variant log
             Deko3DVariantRequest request;  // the text is made from it on the uam thread, one at a time
             std::string ownSource;
             std::vector<uint8_t> ownDksh;
@@ -1006,6 +1007,7 @@ namespace plume {
         // Queues the request once (false: a background thread's, and their cap reached). compileMutex not held.
         bool queueAsync(const Deko3DVariantRequest &request, bool background, bool cached = false);
         bool compile(DkStage stage, const std::string &source, std::vector<uint8_t> &dksh, std::string &log);
+        bool compileRawCompute(const std::string &source, std::vector<uint8_t> &dksh, std::string &log, bool throttle);
         void finishAsync(CompileJob *job);
         // banjo-nx (2026-10-21): Deko3DRefreshPipeline's work; true while a stage still waits.
         bool refreshPipeline(Deko3DGraphicsPipeline *p, bool &changed);
@@ -1360,6 +1362,10 @@ namespace plume {
         // Port 165 (from fnxf_xiii, its notes of 2026-10-25 and 10-29): the display refreshes each swapchain image is
         // held for with vsync on (1-4; 2 paces a 30 fps game evenly from the display itself).
         uint32_t swapInterval = 1;
+        // LSFG: allow uncompressed swapchain images so 2D-engine blits never hang on hardware compression.
+        bool swapchainCompression = true;
+        // LSFG: DkQueueMaker::maxConcurrentComputeJobs (clamped to 128..4096).
+        uint32_t maxComputeJobs = 512;
         // sasrt-nx (2026-10-30): a multisampled pipeline gets the standard sample positions for its sample count
         // (dkMultisampleStateSetLocations with none given, as nouveau's gm200_validate_sample_locations). deko3d's
         // dkMultisampleStateDefaults puts every sample at the pixel's centre and dkCmdBufBindMultisampleState always
@@ -1530,4 +1536,5 @@ namespace plume {
     extern std::atomic<uint64_t> g_deko3dPreciseStencilSaved;
     inline const Deko3DOptions &Deko3DGetOptions() { return g_deko3dOptions; }
     void Deko3DSetSwapIntervalLive(RenderSwapChain *swapChain, uint32_t interval);
+    bool Deko3DCompileCompute(const std::string &glsl, std::vector<uint8_t> &dksh, std::string &log, bool throttle);
 };

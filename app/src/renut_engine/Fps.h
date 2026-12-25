@@ -4,6 +4,9 @@
 #include <rex/ui/keybinds.h>
 #include "imgui.h"
 #include "renut_engine/overlays/app_imgui.h"  // renut-ultimate (port 66)
+#if defined(RENUT_LSFG)
+#include "renut_engine/gpu/backend/lsfg_present.h"
+#endif
 #include <chrono>
 #include <memory>
 #include <vector>
@@ -81,19 +84,35 @@ public:
         ImGui::SetNextWindowBgAlpha(0.55f);
         ImGui::Begin("##FPSOverlay", nullptr, flags);
 
-        for (auto& counter : fpsManager->counters) {
-            float fps = counter->averageFps;
-            ImVec4 color;
-            if (fps < 30.0f) color = ImVec4(1.0f, 0.15f, 0.15f, 1.0f);
-            else if (fps < 60.0f) color = ImVec4(1.0f, 0.9f, 0.0f, 1.0f);
-            else if (fps <= 70.0f) color = ImVec4(0.2f, 1.0f, 0.2f, 1.0f);
-            else color = ImVec4(0.2f, 0.6f, 1.0f, 1.0f);
+        float lsfgShown = 0.0f;
+        float lsfgReal = 0.0f;
+#if defined(RENUT_LSFG)
+        lsfgShown = renut::gpu::lsfg_present::ShownFps();
+        lsfgReal = renut::gpu::lsfg_present::RealFps();
+#endif
+        if (lsfgShown > 0.5f) {
+            ImVec4 color = (lsfgShown < 30.0f) ? ImVec4(1.0f, 0.15f, 0.15f, 1.0f)
+                         : (lsfgShown < 50.0f) ? ImVec4(1.0f, 0.9f, 0.0f, 1.0f)
+                                               : ImVec4(0.2f, 1.0f, 0.2f, 1.0f);
+            ImGui::TextColored(color, "%.0f FPS", lsfgShown);
+            ImGui::TextColored(ImVec4(0.65f, 0.85f, 1.0f, 1.0f), "LSFG (%.0f real)", lsfgReal);
+            if (cpuMS > 0.0) ImGui::TextColored(color, "cpu: %.1fms", cpuMS);
+            if (gpuMS > 0.0) ImGui::TextColored(color, "gpu: %.1fms", gpuMS);
+        } else {
+            for (auto& counter : fpsManager->counters) {
+                float fps = counter->averageFps;
+                ImVec4 color;
+                if (fps < 30.0f) color = ImVec4(1.0f, 0.15f, 0.15f, 1.0f);
+                else if (fps < 60.0f) color = ImVec4(1.0f, 0.9f, 0.0f, 1.0f);
+                else if (fps <= 70.0f) color = ImVec4(0.2f, 1.0f, 0.2f, 1.0f);
+                else color = ImVec4(0.2f, 0.6f, 1.0f, 1.0f);
 
-            // Port 196 (S4ep1-nx's): "Shown" counts new images on the display; cpu and gpu only where a game hook
-            // sets them.
-            ImGui::TextColored(color, "%.0f FPS", fps);
-            if (cpuMS > 0.0) ImGui::TextColored(color,"cpu: %.1fms", cpuMS);
-            if (gpuMS > 0.0) ImGui::TextColored(color,"gpu: %.1fms", gpuMS);
+                // Port 196 (S4ep1-nx's): "Shown" counts new images on the display; cpu and gpu only where a game hook
+                // sets them.
+                ImGui::TextColored(color, "%.0f FPS", fps);
+                if (cpuMS > 0.0) ImGui::TextColored(color,"cpu: %.1fms", cpuMS);
+                if (gpuMS > 0.0) ImGui::TextColored(color,"gpu: %.1fms", gpuMS);
+            }
         }
 
         float hostFps = static_cast<float>(rex::cvar::Query<double>("present_host_fps"));
